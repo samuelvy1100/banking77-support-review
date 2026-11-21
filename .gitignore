@@ -1,0 +1,29 @@
+# Local system files
+.DS_Store
+
+# Python and notebook caches
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.cache/
+.venv/
+
+# Local environment and orchestration settings
+.env
+.env.*
+!.env.example
+.prefect/
+
+# Downloaded data and generated pipeline files
+/data/
+/artifacts/
+/outputs/
+/work/
+/logs/
+/checkpoints/
+/spark-warehouse/
+/metastore_db/
+*.parquet
