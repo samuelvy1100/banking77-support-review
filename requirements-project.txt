@@ -1,0 +1,4 @@
+-r requirements-eda.txt
+pyspark==3.5.8
+prefect==3.9.4
+streamlit==1.55.0
