@@ -4,13 +4,13 @@ Which routine support requests should a reviewer check first? This DSAN 6000 pro
 
 Spark trains and scores a 77-intent classifier. Prefect runs demo replay and candidate training. Streamlit shows the queue, review decisions, and evaluation results.
 
-## Project status | December 1, 2026
+## Project status | December 3, 2026
 
-**Expanded data.** Spark processed the full course CSV into Parquet and verified all 77 intents in each of seven sources. The grouped split is frozen before training: 938,662 fit (79.84%), 118,525 validation (10.08%), and 118,483 test (10.08%). All 77 intents occur in each split. Spark matched every assignment to the message table. The expanded model is pending.
+**Expanded data.** Spark processed the full course CSV into Parquet and verified all 77 intents in each of seven sources. The grouped split contains 938,662 fit, 118,525 validation, and 118,483 test messages. The final comparison excluded 170 test messages with prior baseline exposure. On the remaining 118,313 messages, the expanded bigram candidate reduced pooled priority misses after review from 10.79 to 0.08 per 1,000 incoming messages. On the original-message cohort, misses after review rose from 2.40 to 2.71 per 1,000 and macro-F1 fell from 0.824 to 0.722. The demo uses the original baseline. [Expanded comparison and benchmark](docs/expanded-migration.md)
 
 **Original baseline.** On the 3,080-message official test, the classifier sent 17 priority requests to routine support. With 308 review slots, security-aware review caught 12.07 on average, uncertainty-only caught 5, and random review caught 2.07. The averages use 30 seeds.
 
-The course file contains 13,069 original messages and 1,162,601 synthetic messages. Its original portion has 10 fewer training rows and 4 fewer test rows than the published PolyAI release of 13,083. The Streamlit queue and model results still use the original experiment.
+The course file contains 13,069 original messages and 1,162,601 synthetic messages. Its original portion has 10 fewer training rows and 4 fewer test rows than the published PolyAI release of 13,083. Streamlit shows both evaluation experiments. The expanded benchmark ran locally, and AWS EMR timings are pending authenticated cluster access.
 
 [Spark report](docs/expanded-spark-report.pdf) · [Migration plan and checks](docs/expanded-migration.md) · [Original model results](docs/final-results.md)
 
@@ -63,10 +63,10 @@ python -m unittest discover -s tests -v
 In a fresh checkout, [build the original model and measurements](docs/baseline-reproduction.md) first. With the environment active and baseline artifacts in place, run:
 
 ```sh
-streamlit run streamlit_app.py
+python -m streamlit run streamlit_app.py
 ```
 
-Select **Run demo replay** to score 20 demo tickets. The review queue supports corrections and separate approval. Run `python -m unittest discover -s tests -v` to check queue selection and review approvals.
+Select **Run demo replay** to score 20 demo tickets. Open a ticket by selecting its row, then use **Save and next** to continue. Switch to **Approver** with a separate demo name to open proposals across batches. **Corrections and models** shows the candidate comparison and searchable decision history. Run `python -m unittest discover -s tests -v` to check split integrity, queue selection, and review approvals.
 
 Update the status table, measured results, and reproduction commands in the same change that completes each migration phase.
 
