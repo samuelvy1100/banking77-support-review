@@ -1,0 +1,89 @@
+{
+  "course_sha256": "50f59ede7c419ccf81d5782c283b85d3ae3945d76335eb798f0530ff5b5c7732",
+  "baseline_manifest_sha256": "1c70be4901e68c633c6dd68ad797a213f0714279a3ec58766158392ad93c7402",
+  "train_shard_sha256": "8dc89b87a188509c42cce5a086e8f7c1ff4a225bdd9ae3f23e6cdfa5806e363a",
+  "test_shard_sha256": "1f40f777c33f0edfa6c530ff84fe2878db6490838c12d22d036f626948905341",
+  "manifest_sha256": "0abc57f793b423f1299503979f72f1ac826990d0d2cc739b7887d3277e6307e9",
+  "seed": 6000,
+  "target_fractions": {
+    "fit": 0.8,
+    "validation": 0.1,
+    "test": 0.1
+  },
+  "cosine_threshold": 0.92,
+  "contained_pairs": 7,
+  "mixed_label_groups": 11,
+  "evidence_sha256": {
+    "near_pairs.csv": "ffa3f496da7691324bda28d68607d32588934605e90b2174cf2362bb3e89f2ec",
+    "contained_pairs.csv": "fa6306d61988877c6f1f713ca2bcb7b86d1f7aa7fbfc0ed2001d7e978cdf1600",
+    "support.csv": "11fb4862df5c7528f4f629c82a75bdbc52e9ee5eaf4c14f4eeb4c7d0c23d6071"
+  },
+  "rows": 1175670,
+  "groups": 13046,
+  "near_pairs": 192,
+  "repeated_normalized_texts": 122,
+  "rows_in_normalized_repeats": 244,
+  "cross_split_groups": 0,
+  "cross_split_normalized_texts": 0,
+  "cross_split_cores": 0,
+  "splits": {
+    "fit": {
+      "rows": 938662,
+      "groups": 7120,
+      "intents": 77,
+      "synthetic_rows": 931633,
+      "synthetic_cores": 178,
+      "synthetic_intents": 77,
+      "synthetic_priority_rows": 35769,
+      "original_rows": 7029,
+      "baseline_fit_group_rows": 27882,
+      "sources": {
+        "orig_train": 7029,
+        "synthetic_fresh_2026": 310868,
+        "synthetic_natural_augmented": 303909,
+        "synthetic_natural_expanded": 62171,
+        "synthetic_natural_expanded_5k": 248710,
+        "synthetic_v3": 5975
+      }
+    },
+    "validation": {
+      "rows": 118525,
+      "groups": 2188,
+      "intents": 77,
+      "synthetic_rows": 116342,
+      "synthetic_cores": 25,
+      "synthetic_intents": 25,
+      "synthetic_priority_rows": 31022,
+      "original_rows": 2183,
+      "baseline_fit_group_rows": 0,
+      "sources": {
+        "orig_train": 2183,
+        "synthetic_fresh_2026": 37769,
+        "synthetic_natural_augmented": 39764,
+        "synthetic_natural_expanded": 7585,
+        "synthetic_natural_expanded_5k": 30440,
+        "synthetic_v3": 784
+      }
+    },
+    "test": {
+      "rows": 118483,
+      "groups": 3738,
+      "intents": 77,
+      "synthetic_rows": 114626,
+      "synthetic_cores": 28,
+      "synthetic_intents": 28,
+      "synthetic_priority_rows": 23802,
+      "original_rows": 3857,
+      "baseline_fit_group_rows": 170,
+      "sources": {
+        "orig_test": 3076,
+        "orig_train": 781,
+        "synthetic_fresh_2026": 36363,
+        "synthetic_natural_augmented": 41268,
+        "synthetic_natural_expanded": 7244,
+        "synthetic_natural_expanded_5k": 28850,
+        "synthetic_v3": 901
+      }
+    }
+  }
+}

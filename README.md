@@ -1,106 +1,73 @@
-# BANKING77 support review
+# Banking77 support review
 
-This DSAN 6000 project compares three ways to allocate a fixed number of reviews to banking support requests that a 77-intent classifier routed to routine support. Spark fits and scores the classifier, Prefect runs replay and candidate-training workflows, and Streamlit presents the review queue, audit history, and measurements.
+Which routine support requests should a reviewer check first? This DSAN 6000 project gives three queues the same budget of up to 10% of all messages. One picks at random, one picks the smallest gap between the top two predictions, and one also weighs the probability of six priority intents. We count how many misrouted priority requests each queue catches.
 
-[Research plan](docs/eda-plan.md) · [EDA and splits](docs/eda-results.md) · [Measured results](docs/final-results.md)
+Spark trains and scores a 77-intent classifier. Prefect runs demo replay and candidate training. Streamlit shows the queue, review decisions, and evaluation results.
 
-## Start the demo
+## Project status | December 1, 2026
 
-Use Python 3.11 and JDK 17. Set `JAVA_HOME` to the JDK 17 installation for the Spark commands.
+**Expanded data.** Spark processed the full course CSV into Parquet and verified all 77 intents in each of seven sources. The grouped split is frozen before training: 938,662 fit (79.84%), 118,525 validation (10.08%), and 118,483 test (10.08%). All 77 intents occur in each split. Spark matched every assignment to the message table. The expanded model is pending.
+
+**Original baseline.** On the 3,080-message official test, the classifier sent 17 priority requests to routine support. With 308 review slots, security-aware review caught 12.07 on average, uncertainty-only caught 5, and random review caught 2.07. The averages use 30 seeds.
+
+The course file contains 13,069 original messages and 1,162,601 synthetic messages. Its original portion has 10 fewer training rows and 4 fewer test rows than the published PolyAI release of 13,083. The Streamlit queue and model results still use the original experiment.
+
+[Spark report](docs/expanded-spark-report.pdf) · [Migration plan and checks](docs/expanded-migration.md) · [Original model results](docs/final-results.md)
+
+## Reproduce the expanded-data run
+
+From the repository root, use Python 3.11 and JDK 17. Set `JAVA_HOME` to the JDK installation.
 
 ```sh
-python -m venv .venv
+python3.11 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements-project.txt
-streamlit run streamlit_app.py
+mkdir -p data/banking77
+CSV=data/banking77/banking77_expanded.csv
+curl --fail --location --retry 2 -o "$CSV" \
+  https://dsan6000-final.s3.amazonaws.com/banking77/banking77_expanded.csv
+SHA=50f59ede7c419ccf81d5782c283b85d3ae3945d76335eb798f0530ff5b5c7732
+echo "$SHA  $CSV" | shasum -a 256 -c - && \
+spark-submit --master 'local[2]' --conf spark.sql.shuffle.partitions=8 \
+  expanded_olap.py --input "$CSV" --output artifacts/expanded/course-v1
 ```
 
-If the app opens with no prepared data, run the build below before starting a demo replay. Existing prepared artifacts are in `artifacts/project/`. The app binds to localhost, uses synthetic inbox tickets, and stores decisions in SQLite. Review and approval use separate demo names. Use the sidebar to move between the queue, evaluation, Spark runs, and corrections.
+Use a fresh output path for a rerun. Open `run_info/part-*` inside that path to check the row count, label coverage, and Spark application ID. The `messages` table preserves one row per CSV record. Join `source_intent` to `intents` on `label` for counts and average message length by source and named intent.
 
-A short demo sequence:
+The course download URI is `s3://dsan6000-final/banking77/banking77_expanded.csv`. On a Spark cluster configured with S3A, pass `s3a://dsan6000-final/banking77/banking77_expanded.csv` as input and a fresh writable cluster path as output.
 
-1. Select **Run demo replay**. Follow the Prefect flow and Spark application under **Spark runs**.
-2. Open the completed batch in **Review queue**. Inspect the queue reason, original message, and model alternatives. For the card-number compromise case, choose **Suggest corrected intent**, select **Compromised card**, and save a reason.
-3. Switch to **Approver**, enter a different demo name, and approve the correction. Open **Corrections and models** to see both audit events and train a candidate. Follow the job under **Spark runs**, then return to compare validation metrics.
-4. Open **Queue evaluation** to compare the three policies at a common budget. **Spark runs** also shows measured file-layout results.
+## Reproduce the split
 
-The app keeps the baseline as the scoring model. A candidate uses only approved synthetic corrections and the original fit split. Live deployment would require bank-managed identity, access control, and approved data handling.
-
-## Rebuild the baseline and measurements
-
-Work from the repository root in a fresh checkout or a fresh artifact directory. Set `MPLCONFIGDIR` to a writable location when running in a restricted shell. The first two commands can download the pinned BANKING77 training shard.
+The split uses the pinned course CSV, both official PolyAI shards, and the original EDA manifest. In a fresh checkout, run the following after the Parquet build:
 
 ```sh
 python eda.py
-python prepare_data.py
-P="$PWD/artifacts/project"
+REV=1846984189f2bc0ac51c6fc3a600fa9e1714e0c6
+curl --fail --location --retry 2 -o data/banking77/test.parquet \
+  "https://huggingface.co/datasets/PolyAI/banking77/resolve/$REV/data/test-00000-of-00001.parquet"
+python expanded_split.py freeze
 ```
 
-The default Spark master is `local[2]`. For a Spark standalone cluster on one host, run the following in a separate terminal with the same environment. The master UI is at `http://127.0.0.1:8080` and History Server is at `http://127.0.0.1:18080`.
+For an existing split, start here. Verification checks the saved artifact against the [release lock](docs/expanded-split-lock.json). The Spark audit joins the manifest to the OLAP facts before any fitting or scoring.
 
 ```sh
-scripts/standalone.sh
-```
-
-In the job terminal, use `export SPARK_MASTER=spark://127.0.0.1:7077` to submit to those two workers. Start Streamlit from that terminal if its Prefect jobs should use the same cluster.
-
-```sh
-scripts/submit.sh audit --input "$P/data/split_audit.parquet" \
-  --output "$P/audit" --run-info "$P/spark-runs/audit"
-
-scripts/submit.sh fit --input "$P/data/fit.parquet" --model "$P/models/baseline-v1" \
-  --version baseline-v1 --run-info "$P/spark-runs/fit"
-
-for split in validation replay; do
-  scripts/submit.sh score --input "$P/data/$split.parquet" --model "$P/models/baseline-v1" \
-    --version baseline-v1 --output "$P/scored/$split" --run-info "$P/spark-runs/$split"
-done
-
-python evaluate.py freeze
-python evaluate.py measure validation
-python evaluate.py measure replay
-```
-
-Once model and queue decisions are frozen, prepare the pinned official test shard, score the 3,080 messages, and run the final evaluation. The evaluation command preserves an existing test result.
-
-```sh
-python prepare_data.py --official-test
-scripts/submit.sh score --input "$P/data/test.parquet" --model "$P/models/baseline-v1" \
-  --version baseline-v1 --output "$P/scored/test" --run-info "$P/spark-runs/test"
-python evaluate.py measure test
-```
-
-Spark scores label-free Parquet. The evaluator joins labels by stable message ID and performs the overlap check. For each split, one static batch supplies all policy candidates. All three queues draw from routine predictions, with the review cap set to 10% of all batch messages. The security-aware score combines top-two uncertainty and summed priority probability at equal weights, with a 10% random exploration share. Policies and seeds are saved in `policy.json`.
-
-### Run the Spark throughput benchmark
-
-```sh
-scripts/submit.sh benchmark --input "$P/data/replay.parquet" --model "$P/models/baseline-v1" \
-  --version baseline-v1 --work "$P/benchmark/standalone-v1" \
-  --output "$P/metrics/benchmark-standalone" --run-info "$P/spark-runs/benchmark-standalone"
-```
-
-This measures three trials per cell for three replay sizes and two Parquet layouts. The timer covers reading, scoring, and writing after the model is loaded. Input bytes are compressed Parquet bytes. The retry matches keys and payloads against the completed output. Use fresh output and work paths for another benchmark.
-
-### Run on an existing AWS EMR cluster
-
-Use an authenticated AWS CLI profile for the course AWS account and an existing Spark 3.5.x EMR on EC2 cluster with access to the project bucket. The script uploads the fixed model, script, and label-free replay input to a fresh S3 prefix, submits a cluster-mode Spark step, and imports the resulting measurements and run metadata into the app.
-
-```sh
-export AWS_REGION=us-east-1
-export BANKING77_S3_BUCKET=dsan6000-sv635
-aws emr list-clusters --active --region "$AWS_REGION"
-scripts/emr_benchmark.sh j-YOUR_EXISTING_CLUSTER_ID
-```
-
-The EMR result appears under **Spark runs** after import. Save the EMR application ID and its Spark Jobs and Executors views for course evidence. The standalone results remain available under their own benchmark environment.
-
-## Verification
-
-```sh
+python expanded_split.py verify
+spark-submit --master 'local[2]' --conf spark.sql.shuffle.partitions=8 \
+  audit_expanded_spark.py --messages artifacts/expanded/course-v1/messages \
+  --manifest artifacts/expanded/split-v1/manifest.parquet
 python -m unittest discover -s tests -v
 ```
 
-Generated local state lives under `artifacts/project/`. Key outputs include the baseline model, frozen policy, three evaluation summaries, benchmark measurements, Spark event logs, and the demo SQLite database. Run new experiments with separate work paths to retain evidence for the reported run.
+## Run the review demo
 
-Dataset [PolyAI BANKING77](https://huggingface.co/datasets/PolyAI/banking77), CC BY 4.0. [Casanueva et al., 2020](https://aclanthology.org/2020.nlp4convai-1.5/).
+In a fresh checkout, [build the original model and measurements](docs/baseline-reproduction.md) first. With the environment active and baseline artifacts in place, run:
+
+```sh
+streamlit run streamlit_app.py
+```
+
+Select **Run demo replay** to score 20 demo tickets. The review queue supports corrections and separate approval. Run `python -m unittest discover -s tests -v` to check queue selection and review approvals.
+
+Update the status table, measured results, and reproduction commands in the same change that completes each migration phase.
+
+Original dataset: [PolyAI Banking77](https://huggingface.co/datasets/PolyAI/banking77), CC BY 4.0. [Casanueva et al. (2020)](https://aclanthology.org/2020.nlp4convai-1.5/).

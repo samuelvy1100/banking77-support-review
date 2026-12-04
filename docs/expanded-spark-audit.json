@@ -1,0 +1,16 @@
+{
+  "application_id": "local-1796157578683",
+  "cross_split_groups": 0,
+  "held_out_input_columns": [
+    "event_id",
+    "message_id",
+    "text"
+  ],
+  "master": "local[2]",
+  "spark_version": "3.5.8",
+  "splits": {
+    "fit": 938662,
+    "test": 118483,
+    "validation": 118525
+  }
+}
