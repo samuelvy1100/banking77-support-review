@@ -1,6 +1,8 @@
 """Interactive review, evaluation, and candidate training for BANKING77."""
+from hashlib import sha256
 import json
 import os
+from pathlib import Path
 
 import altair as alt
 import pandas as pd
@@ -27,14 +29,16 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 
-def launch_button(label, kind, actor, available=True):
+def launch_button(label, kind, actor, available=True, retry_of=None):
     if st.button(label, type="primary", disabled=not actor.strip() or not available):
         try:
-            job_id = launch(PROJECT, kind, actor)
+            job_id = launch(PROJECT, kind, actor, retry_of=retry_of)
         except (ValueError, OSError) as error:
             st.error(str(error))
         else:
-            st.success(f"Queued job {job_id}. Follow its status in Spark runs.")
+            st.success(f"Queued job {job_id}.")
+            return job_id
+    return None
 
 
 def intent_name(raw):
@@ -43,15 +47,20 @@ def intent_name(raw):
 
 def history_table(history, names):
     return pd.DataFrame([
-        {"Action": ACTIONS[row["action"]], "Operator": row["actor"], "Ticket": row["message_id"],
-         "Intent": names[row["corrected_label"]] if row["corrected_label"] is not None else "",
+        {"Decision ID": row["id"], "Proposal ID": row["proposal_id"], "Action": ACTIONS[row["action"]],
+         "Operator": row["actor"], "Batch": row["batch_id"], "Ticket": row["message_id"],
+         "Prediction event": row["event_id"], "Predicted intent": names[row["predicted_label"]],
+         "Corrected intent": names[row["corrected_label"]] if row["corrected_label"] is not None else "",
+         "Review scope": (row["review_scope"] or "Legacy").replace("_", " ").capitalize(),
          "Reason": row["reason"], "Model": row["model_version"], "Time (UTC)": row["created_at"]}
         for row in history
     ])
 
 
-def record_decision(store, event, actor, choices, names):
-    with st.form(f"decision-{event['event_id']}-{event['status']}"):
+def record_decision(store, event, actor, choices, names, next_event=None, proposal=None):
+    event_id = event["event_id"]
+    revision = proposal["id"] if proposal else event["status"]
+    with st.form(f"decision-{event_id}-{revision}"):
         choice = st.selectbox("Decision", list(choices), format_func=choices.get)
         corrected = None
         if "propose" in choices:
@@ -59,91 +68,84 @@ def record_decision(store, event, actor, choices, names):
                                      [i for i in range(77) if i != event["predicted_label"]],
                                      index=None, format_func=names.__getitem__)
         reason = st.text_area("Reason for decision")
-        submitted = st.form_submit_button("Save decision", type="primary", disabled=not actor.strip())
-    if submitted:
-        try:
-            store.record(event["event_id"], choice, actor, reason, corrected)
-        except ValueError as error:
-            st.error(str(error))
-        else:
-            st.rerun()
+        save, advance = st.columns(2)
+        with save:
+            submitted = st.form_submit_button("Save decision", disabled=not actor.strip())
+        with advance:
+            saved_and_next = st.form_submit_button("Save and next", type="primary",
+                                                   disabled=not actor.strip() or next_event is None)
+        if submitted or saved_and_next:
+            try:
+                # On rerun the form key changes if the displayed proposal was replaced.
+                store.record(event_id, choice, actor, reason, corrected, proposal["id"] if proposal else None)
+            except ValueError as error:
+                st.error(str(error))
+            else:
+                st.session_state["decision_saved"] = ACTIONS[choice]
+                if saved_and_next:
+                    st.session_state["active_ticket"] = next_event
+                st.rerun()
 
 
-def review_page(store, policy, names, actor, role):
-    st.title("Review queue")
-    st.caption("Inspect BANKING77-style demo tickets and record a routing decision.")
+@st.fragment(run_every="3s")
+def replay_status(store, actor):
     jobs = store.jobs("replay")
-    active = any(job["status"] in {"queued", "running"} for job in jobs)
-    complete = {job["id"]: job for job in jobs if job["status"] == "completed"}
-    if not complete:
-        st.info("Start a demo replay to populate the queue.")
-        launch_button("Run demo replay", "replay", actor, available=not active)
-        if active:
-            st.button("Refresh batches")
-        return
-    header, action = st.columns([3, 1], vertical_alignment="bottom")
-    with header:
-        batch = st.selectbox("Scored batch", list(complete), format_func=lambda item:
-                             f"{item} · {complete[item]['created_at'][:16].replace('T', ' ')} UTC")
-    with action:
-        launch_button("Run demo replay", "replay", actor, available=not active)
-    predictions = pd.read_parquet(PROJECT / "runs" / batch / "predictions")
-    frame = add_scores(predictions, policy)
-    queue = select_queue(frame, policy, "Security-aware", policy["review_budget"], policy["seeds"][0])
-    frame = frame.merge(queue[["event_id", "queue_position", "queue_reason"]], on="event_id", how="left")
-    frame["status"] = frame["event_id"].map(store.batch_states(batch))
-    frame["intent"] = frame["predicted_label"].map(dict(enumerate(names)))
-    frame = frame.sort_values(["queue_position", "event_id"], na_position="last")
-    total, queued, awaiting = st.columns(3)
-    total.metric("Scored tickets", len(frame))
-    queued.metric("Review slots", len(queue))
-    awaiting.metric("Awaiting approval", int(frame["status"].eq("propose").sum()))
+    running = any(job["status"] in {"queued", "running"} for job in jobs)
+    if jobs:
+        latest = jobs[0]
+        status = latest["status"]
+        if status == "completed":
+            if st.session_state.get("replay_in_progress") == latest["id"]:
+                st.session_state.pop("replay_in_progress")
+                st.session_state["preferred_batch"] = latest["id"]
+                st.rerun()
+            result = json.loads(latest["result"])
+            st.caption(f"Latest replay {latest['id']} · {result['rows']} scored")
+        elif status == "failed":
+            st.error(f"Replay {latest['id']} failed. {latest['error'] or 'See Spark runs for the log.'}")
+        else:
+            st.info(f"Replay {latest['id']} · {status.capitalize()}")
+    retry = jobs and jobs[0]["status"] == "failed"
+    job_id = launch_button("Retry failed replay" if retry else "Run demo replay", "replay", actor,
+                           available=not running, retry_of=jobs[0]["id"] if retry else None)
+    if job_id:
+        st.session_state["replay_in_progress"] = job_id
+        st.rerun()
 
-    view, filters = st.columns([1, 2], vertical_alignment="bottom")
-    with view:
-        mode = st.radio("Ticket view", ["Selected for review", "All tickets"],
-                        horizontal=True, key=f"mode-{batch}")
-    with filters:
-        intent, status = st.columns(2)
-        with intent:
-            accepted = st.multiselect("Predicted intents", sorted(names))
-        with status:
-            states = st.multiselect("Review status", list(ACTIONS), format_func=ACTIONS.get)
-    visible = frame if mode == "All tickets" else frame.loc[frame["queue_position"].notna()]
-    if accepted:
-        visible = visible.loc[visible["intent"].isin(accepted)]
-    if states:
-        visible = visible.loc[visible["status"].isin(states)]
-    if visible.empty:
-        st.info("No tickets match these filters.")
-        return
-    table = visible.assign(
-        confidence=(visible["confidence"] * 100).map("{:.1f}%".format),
-        status=visible["status"].map(ACTIONS),
-        queue_position=visible["queue_position"].astype("Int64"),
-    )
-    st.dataframe(
-        table[["queue_position", "message_id", "text", "intent", "confidence", "status"]].rename(
-            columns={"queue_position": "Rank", "message_id": "Ticket", "text": "Message",
-                     "intent": "Predicted intent", "confidence": "Top score", "status": "Status"}),
-        hide_index=True, width="stretch", height=min(302, len(visible) * 36 + 38),
-    )
-    choices = {row["event_id"]: row for row in visible.to_dict("records")}
-    event_id = st.selectbox("Open ticket", list(choices), format_func=lambda key:
-                            f"{choices[key]['message_id']} · {choices[key]['text'][:78]}")
-    event = choices[event_id]
+
+def load_batch(store, batch_id, current_policy, names):
+    predictions = pd.read_parquet(PROJECT / "runs" / batch_id / "predictions")
+    snapshot = store.batch_snapshot(batch_id)
+    policy = snapshot["policy"] if snapshot else current_policy
+    frame = add_scores(predictions, policy)
+    if snapshot:
+        entries = pd.DataFrame(snapshot["queue"], columns=["event_id", "queue_position", "queue_reason"])
+    else:
+        queue = select_queue(frame, policy, "Security-aware", policy["review_budget"], policy["seeds"][0])
+        entries = queue[["event_id", "queue_position", "queue_reason"]]
+    frame = frame.merge(entries, on="event_id", how="left", validate="one_to_one")
+    frame["status"] = frame["event_id"].map(store.batch_states(batch_id))
+    frame["intent"] = frame["predicted_label"].map(dict(enumerate(names)))
+    frame["batch_id"] = batch_id
+    return frame.sort_values(["queue_position", "event_id"], na_position="last"), snapshot, policy
+
+
+def ticket_details(store, event, names, role, actor, policy, next_event):
     details, decision = st.columns([3, 2], gap="large")
+    event_id = event["event_id"]
+    current = event["status"]
+    history = store.decisions(event_id)
     with details:
         st.subheader("Ticket details")
         st.text(event["text"])
-        st.caption(f"{event['message_id']} · {event['model_version']} · {ACTIONS[event['status']]}")
+        st.caption(f"{event['message_id']} · batch {event['batch_id']} · {event['model_version']} · {ACTIONS[current]}")
         reason = event["queue_reason"]
         if isinstance(reason, str):
             st.write(f"Queue rank **{int(event['queue_position'])}** · {reason}")
         elif event["eligible"]:
-            st.caption("The ticket was eligible and fell below the review cutoff.")
+            st.caption("Outside the review queue. The ticket fell below the review cutoff.")
         else:
-            st.caption("The classifier already routed this ticket to a priority intent.")
+            st.caption("Outside the review queue. The classifier routed this ticket to priority.")
         alternatives = pd.DataFrame({
             "Intent": [names[index] for index in event["top_labels"]],
             "Model score": [f"{value:.1%}" for value in event["top_probabilities"]],
@@ -153,28 +155,150 @@ def review_page(store, policy, names, actor, role):
         st.caption(f"Probability across all priority intents {event['priority_mass']:.1%}")
     with decision:
         st.subheader("Routing decision")
-        current = event["status"]
-        history = store.decisions(event_id)
-        if current == "propose":
-            st.write(f"Suggested intent **{names[history[0]['corrected_label']]}**")
-            st.caption(f"Proposed by {history[0]['actor']} · {history[0]['reason']}")
-        if role == "Approver" and current == "propose":
-            record_decision(store, event, actor, {"approve": "Approve", "reject": "Reject"}, names)
+        proposal = history[0] if current == "propose" and history and history[0]["action"] == "propose" else None
+        if proposal:
+            if role == "Approver":
+                viewed = st.session_state.get("shown_proposal")
+                if viewed and viewed[0] == event_id and viewed[1] != proposal["id"]:
+                    st.warning("This proposal changed. Review the replacement before deciding.")
+                st.session_state["shown_proposal"] = (event_id, proposal["id"])
+            st.write(f"Suggested intent **{names[proposal['corrected_label']]}**")
+            st.caption(f"Proposed by {proposal['actor']} · {proposal['reason']}")
+        if role == "Approver" and proposal:
+            record_decision(store, event, actor, {"approve": "Approve", "reject": "Reject"}, names,
+                            next_event, proposal)
         elif role == "Reviewer" and current in {"pending", "reject", "escalate"}:
-            choices = {"confirm": "Confirm predicted route", "escalate": "Flag for escalation",
-                       "propose": "Suggest corrected intent"}
-            if current == "escalate":
-                choices = {"propose": choices["propose"]}
-            record_decision(store, event, actor, choices, names)
+            actions = {"propose": "Suggest corrected intent"}
+            if current != "escalate":
+                actions = {"confirm": "Confirm predicted route", "escalate": "Flag for escalation", **actions}
+            record_decision(store, event, actor, actions, names, next_event)
         else:
-            st.caption("Select the appropriate demo role to record the next available decision.")
+            st.caption(ACTIONS[current])
     if history:
-        with st.expander("Ticket decision history"):
+        with st.expander("Ticket decision history", expanded=True):
             st.dataframe(history_table(history, names), hide_index=True, width="stretch")
+
+
+def review_page(store, policy, names, actor, role):
+    st.title("Review queue")
+    if message := st.session_state.pop("decision_saved", None):
+        st.success(f"Decision saved · {message}")
+    replay_status(store, actor)
+    complete = {job["id"]: job for job in store.jobs("replay") if job["status"] == "completed"}
+    if not complete:
+        st.info("Start a demo replay to populate the queue.")
+        return
+    pending = store.pending_approvals()
+    views = ["Awaiting approval", "Selected for review", "All tickets"] if role == "Approver" else [
+        "Needs review", "Selected for review", "All tickets"]
+    mode = st.radio("Ticket view", views, horizontal=True, key=f"view-{role}")
+    snapshots = {}
+    policies = {}
+    if mode == "Awaiting approval":
+        if not pending:
+            st.info("No proposals are awaiting approval.")
+            return
+        frames = []
+        for batch_id in dict.fromkeys(row["batch_id"] for row in pending):
+            frame, snapshots[batch_id], policies[batch_id] = load_batch(store, batch_id, policy, names)
+            frames.append(frame)
+        order = {row["event_id"]: index for index, row in enumerate(pending)}
+        visible = pd.concat(frames, ignore_index=True)
+        visible = visible.loc[visible["event_id"].isin(order)].sort_values("event_id", key=lambda ids: ids.map(order))
+        st.caption(f"{len(visible)} proposals across {len(frames)} batches · oldest first")
+    else:
+        preferred = st.session_state.pop("preferred_batch", None)
+        if preferred in complete:
+            st.session_state["batch"] = preferred
+        batch = st.selectbox("Scored batch", list(complete), key="batch", format_func=lambda item:
+                             f"{item} · {complete[item]['created_at'][:16].replace('T', ' ')} UTC")
+        frame, snapshots[batch], policies[batch] = load_batch(store, batch, policy, names)
+        total, queued, awaiting = st.columns(3)
+        total.metric("Scored tickets", len(frame))
+        queued.metric("Review slots", int(frame["queue_position"].notna().sum()))
+        awaiting.metric("Awaiting approval", int(frame["status"].eq("propose").sum()))
+        visible = frame if mode == "All tickets" else frame.loc[frame["queue_position"].notna()]
+        if mode == "Needs review":
+            visible = visible.loc[visible["status"].isin({"pending", "reject", "escalate"})]
+
+    intent, status = st.columns(2)
+    with intent:
+        accepted = st.multiselect("Predicted intents", sorted(names), key="filter-intents")
+    with status:
+        states = st.multiselect("Review status", list(ACTIONS), format_func=ACTIONS.get, key="filter-status")
+    if accepted:
+        visible = visible.loc[visible["intent"].isin(accepted)]
+    if states:
+        visible = visible.loc[visible["status"].isin(states)]
+    if visible.empty:
+        st.info("No tickets match this view. Change the view or clear filters to see other tickets.")
+        return
+    table = visible.assign(
+        confidence=(visible["confidence"] * 100).map("{:.1f}%".format),
+        status=visible["status"].map(ACTIONS),
+        queue_position=visible["queue_position"].astype("Int64"),
+    )
+    records = {row["event_id"]: row for row in visible.to_dict("records")}
+    ids = list(records)
+    if st.session_state.get("active_ticket") not in records:
+        st.session_state["active_ticket"] = ids[0]
+    # Use a different selection widget when the visible rows or their ordering change.
+    table_key = "tickets-" + sha256("|".join(ids).encode()).hexdigest()[:16]
+
+    def open_selected():
+        selected = st.session_state[table_key]["selection"]["rows"]
+        if selected:
+            st.session_state["active_ticket"] = ids[selected[0]]
+
+    st.dataframe(
+        table[["queue_position", "batch_id", "message_id", "text", "intent", "confidence", "status"]].rename(
+            columns={"queue_position": "Rank", "batch_id": "Batch", "message_id": "Ticket",
+                     "text": "Message", "intent": "Predicted intent", "confidence": "Top score", "status": "Status"}),
+        hide_index=True, width="stretch", height=min(302, len(visible) * 36 + 38),
+        key=table_key, on_select=open_selected, selection_mode="single-row",
+    )
+    event_id = st.session_state["active_ticket"]
+    event = records[event_id]
+    batch_id = event["batch_id"]
+    snapshot = snapshots[batch_id]
+    if snapshot:
+        with st.expander("Batch provenance"):
+            st.write(f"Model {snapshot['model_version']} · policy {snapshot['policy']['policy_version']} · "
+                     f"budget {snapshot['budget']:.0%} · seed {snapshot['seed']}")
+            st.code(f"Dataset manifest SHA-256 {snapshot['dataset_manifest_sha256']}\n"
+                    f"Demo inbox SHA-256 {snapshot['demo_sha256']}\n"
+                    f"Policy SHA-256 {snapshot['policy_sha256']}")
+    else:
+        st.caption("Legacy batch. The displayed queue is reconstructed using the current policy.")
+    actionable = {"propose"} if role == "Approver" else {"pending", "reject", "escalate"}
+    remaining = [key for key in ids if key != event_id and records[key]["status"] in actionable]
+    next_event = next((key for key in ids[ids.index(event_id) + 1:] if key in remaining),
+                      remaining[0] if remaining else None)
+    ticket_details(store, event, names, role, actor, policies[batch_id], next_event)
 
 
 def evaluation_page():
     st.title("Queue evaluation")
+    expanded = Path(__file__).parent / "docs/expanded-results.json"
+    if expanded.is_file() and st.radio("Experiment", ["Original Banking77", "Expanded holdout"],
+                                       horizontal=True) == "Expanded holdout":
+        report = read_json(expanded)["test"]
+        st.caption("Both models were measured on the same frozen holdout with a shared 10% review budget.")
+        cohort = st.selectbox("Cohort", ["All messages", "Original", "Synthetic"])
+        rows = []
+        for label in ("incumbent", "candidate"):
+            result = report[label]
+            row = result["overall"] if cohort == "All messages" else result["by_origin"][cohort.lower()]
+            rows.append({"Model": (report["selection"]["incumbent_policy"]["model_version"] if label == "incumbent"
+                                   else report["selection"]["version"]),
+                         "Messages": row["rows"], "Intent support": row["supported_intents"],
+                         "Macro-F1": row["macro_f1"], "Priority misses before review": row["priority_misses_before_review"],
+                         "Caught per 100 reviews": row["priority_misses_caught_per_100_reviews"],
+                         "Remaining per 1,000": row["priority_misses_remaining_per_1000"],
+                         "Routine routed to priority": row["routine_routed_to_priority"]})
+        st.dataframe(pd.DataFrame(rows).round(3), hide_index=True, width="stretch")
+        st.info(report["deployment_assessment"])
+        return
     st.caption("Frozen model and review policies evaluated against benchmark intent labels.")
     metrics = PROJECT / "metrics"
     choices = {name: metrics / f"{name.lower()}.json" for name in ("Validation", "Replay", "Test")
@@ -235,7 +359,12 @@ def benchmark_panel():
     metrics = PROJECT / "metrics"
     options = {label: metrics / folder for label, folder in (
         ("Spark standalone", "benchmark-standalone"), ("AWS EMR / S3", "benchmark-aws"),
+        ("Spark local, expanded data", "benchmark-expanded-local"),
+        ("AWS EMR / S3, expanded data", "benchmark-expanded-aws"),
     ) if (metrics / folder).is_dir()}
+    published = Path(__file__).parent / "docs/expanded-results.json"
+    if published.is_file():
+        options.setdefault("Spark local, expanded data", published)
     st.subheader("Parquet layout benchmark")
     if not options:
         st.info("Benchmark results will appear here after scoring.")
@@ -243,7 +372,8 @@ def benchmark_panel():
     label = st.selectbox("Benchmark environment", list(options))
     if len(options) == 1 and label == "Spark standalone":
         st.caption("Two workers on one host. AWS EMR / S3 measurements are pending.")
-    frame = pd.DataFrame(read_spark_json(options[label]))
+    path = options[label]
+    frame = pd.DataFrame(read_json(path)["benchmark"]["trials"] if path.is_file() else read_spark_json(path))
     if frame.empty:
         st.info("No measurements have been published.")
         return
@@ -303,15 +433,15 @@ def runs_page(store, actor):
     benchmark_panel()
 
 
-def audit_page(store, actor, role, names):
-    st.title("Corrections and models")
-    st.caption("Review decision history and compare a candidate built from approved demo corrections.")
+@st.fragment(run_every="4s")
+def candidate_panel(store, actor, role, names):
     approved = store.approved()
     previous = store.jobs("retrain")
     active = any(job["status"] in {"queued", "running"} for job in previous)
     st.metric("Approved demo messages", len({row["message_id"] for row in approved}))
     if role == "Approver":
-        launch_button("Train candidate", "retrain", actor, available=bool(approved) and not active)
+        if launch_button("Train candidate", "retrain", actor, available=bool(approved) and not active):
+            st.rerun()
     else:
         st.caption("Use the Approver role to launch candidate training.")
     if previous:
@@ -333,13 +463,24 @@ def audit_page(store, actor, role, names):
             ).round(4), hide_index=True, width="stretch")
             corrections = json.loads(job["params"])["corrections"]
             st.dataframe(pd.DataFrame([
-                {"Approval ID": row["approval_id"], "Ticket": row["message_id"], "Approved intent": names[row["label"]]}
+                {"Approval ID": row["approval_id"], "Proposal ID": row.get("proposal_id"),
+                 "Batch": row.get("batch_id"), "Ticket": row["message_id"], "Approved intent": names[row["label"]]}
                 for row in corrections
             ]), hide_index=True, width="stretch")
+
+
+def audit_page(store, actor, role, names):
+    st.title("Corrections and models")
+    st.caption("Review decision history and compare a candidate built from approved demo corrections.")
+    candidate_panel(store, actor, role, names)
     st.subheader("Decision history")
     history = store.decisions()
     if history:
         table = history_table(history, names)
+        query = st.text_input("Find a ticket, batch, or operator")
+        if query.strip():
+            searchable = table[["Ticket", "Batch", "Operator"]].agg(" ".join, axis=1)
+            table = table.loc[searchable.str.contains(query.strip(), case=False, regex=False)]
         st.dataframe(table, hide_index=True, width="stretch")
         st.download_button("Download decision history", table.to_csv(index=False), "review-history.csv", "text/csv")
     else:

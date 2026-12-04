@@ -35,9 +35,15 @@ CREATE TABLE IF NOT EXISTS decisions (
     actor TEXT NOT NULL,
     reason TEXT NOT NULL,
     corrected_label INTEGER,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    proposal_id INTEGER REFERENCES decisions(id),
+    review_scope TEXT CHECK(review_scope IN ('queue', 'outside_queue'))
 );
 CREATE INDEX IF NOT EXISTS decisions_by_event ON decisions(event_id, id DESC);
+CREATE TABLE IF NOT EXISTS batch_snapshots (
+    batch_id TEXT PRIMARY KEY REFERENCES jobs(id),
+    payload TEXT NOT NULL
+);
 """
 
 TRANSITIONS = {
@@ -59,6 +65,18 @@ class ReviewStore:
         with closing(self.connect()) as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(SCHEMA)
+        with self.transaction() as db:
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(decisions)")}
+            if "proposal_id" not in columns:
+                db.execute("ALTER TABLE decisions ADD COLUMN proposal_id INTEGER REFERENCES decisions(id)")
+                db.execute("""UPDATE decisions AS approval SET proposal_id=(
+                    SELECT max(proposal.id) FROM decisions AS proposal
+                    WHERE proposal.event_id=approval.event_id AND proposal.action='propose'
+                        AND proposal.id < approval.id
+                    ) WHERE approval.action IN ('approve','reject')""")
+            if "review_scope" not in columns:
+                db.execute("""ALTER TABLE decisions ADD COLUMN review_scope TEXT
+                    CHECK(review_scope IN ('queue', 'outside_queue'))""")
 
     def connect(self):
         db = sqlite3.connect(self.path, timeout=10)
@@ -116,7 +134,15 @@ class ReviewStore:
         with self.transaction() as db:
             db.execute("UPDATE jobs SET prefect_id=? WHERE id=? AND status='running'", (prefect_id, job_id))
 
-    def finish(self, job_id, result, tickets=()):
+    def finish(self, job_id, result, tickets=(), snapshot=None):
+        if snapshot is not None:
+            tickets = list(tickets)
+            queued = snapshot["queue"]
+            selected = {entry["event_id"] for entry in queued}
+            if (len(selected) != len(queued) or len(queued) != snapshot["slots"]
+                    or not selected <= {ticket["event_id"] for ticket in tickets}
+                    or [entry["queue_position"] for entry in queued] != list(range(1, len(queued) + 1))):
+                raise ValueError("The queue snapshot does not match its batch or budget.")
         with self.transaction() as db:
             changed = db.execute(
                 "UPDATE jobs SET status='completed', result=?, finished_at=? WHERE id=? AND status='running'",
@@ -128,6 +154,19 @@ class ReviewStore:
                 "INSERT INTO tickets VALUES (:event_id, :batch_id, :message_id, :model_version, :predicted_label)",
                 tickets,
             )
+            if snapshot is not None:
+                db.execute("INSERT INTO batch_snapshots VALUES (?, ?)", (job_id, json.dumps(snapshot)))
+
+    def batch_snapshot(self, batch_id):
+        rows = self.read("SELECT payload FROM batch_snapshots WHERE batch_id=?", (batch_id,))
+        return json.loads(rows[0]["payload"]) if rows else None
+
+    def pending_approvals(self):
+        return self.read("""SELECT tickets.*, decisions.id AS proposal_id, decisions.created_at
+            FROM tickets JOIN decisions ON decisions.event_id=tickets.event_id
+            WHERE decisions.action='propose' AND decisions.id=(
+                SELECT max(id) FROM decisions WHERE event_id=tickets.event_id
+            ) ORDER BY decisions.id""")
 
     def fail(self, job_id, error):
         with self.transaction() as db:
@@ -139,7 +178,8 @@ class ReviewStore:
     def decisions(self, event_id=None):
         where = "WHERE decisions.event_id=?" if event_id else ""
         return self.read(
-            f"""SELECT decisions.*, tickets.batch_id, tickets.message_id, tickets.model_version
+            f"""SELECT decisions.*, tickets.batch_id, tickets.message_id, tickets.model_version,
+                       tickets.predicted_label
                 FROM decisions JOIN tickets USING (event_id) {where}
                 ORDER BY decisions.id DESC""",
             (event_id,) if event_id else (),
@@ -153,7 +193,7 @@ class ReviewStore:
                ) WHERE tickets.batch_id=?""", (batch_id,),
         )}
 
-    def record(self, event_id, action, actor, reason, corrected_label=None):
+    def record(self, event_id, action, actor, reason, corrected_label=None, proposal_id=None):
         actor, reason = actor.strip(), reason.strip()
         if not actor or not reason:
             raise ValueError("Enter a name and a reason for this decision.")
@@ -170,21 +210,30 @@ class ReviewStore:
                 if corrected_label not in range(77) or corrected_label == ticket["predicted_label"]:
                     raise ValueError("Select an intent different from the predicted intent.")
             elif action in {"approve", "reject"}:
+                if proposal_id != latest["id"]:
+                    raise ValueError("The proposal changed. Refresh the ticket before deciding.")
                 if actor.casefold() == latest["actor"].casefold():
                     raise ValueError("Use a different demo identity to decide on a proposed correction.")
                 corrected_label = latest["corrected_label"]
             else:
                 corrected_label = None
+            if action not in {"approve", "reject"}:
+                proposal_id = None
+            review_scope = None
+            batch = db.execute("SELECT payload FROM batch_snapshots WHERE batch_id=?", (ticket["batch_id"],)).fetchone()
+            if batch:
+                queue = json.loads(batch["payload"])["queue"]
+                review_scope = "queue" if any(row["event_id"] == event_id for row in queue) else "outside_queue"
             db.execute(
-                "INSERT INTO decisions (event_id, action, actor, reason, corrected_label, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (event_id, action, actor, reason, corrected_label, timestamp()),
+                "INSERT INTO decisions (event_id, action, actor, reason, corrected_label, created_at, proposal_id, review_scope) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (event_id, action, actor, reason, corrected_label, timestamp(), proposal_id, review_scope),
             )
 
     def approved(self):
         return self.read(
-            """SELECT decisions.id AS approval_id, decisions.event_id, decisions.corrected_label AS label,
-                      tickets.message_id
+            """SELECT decisions.id AS approval_id, decisions.proposal_id, decisions.event_id,
+                      decisions.corrected_label AS label, tickets.message_id, tickets.batch_id
                FROM decisions JOIN tickets USING (event_id)
                WHERE decisions.action='approve' AND decisions.id=(
                    SELECT max(id) FROM decisions WHERE event_id=tickets.event_id

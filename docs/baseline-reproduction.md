@@ -10,16 +10,16 @@ Use Python 3.11 and JDK 17. Set `JAVA_HOME` to the JDK 17 installation for the S
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements-project.txt
-streamlit run streamlit_app.py
+python -m streamlit run streamlit_app.py
 ```
 
 If the app opens with no prepared data, run the build below before starting a demo replay. Prepared artifacts live in `artifacts/project/`. The app binds to localhost, uses synthetic inbox tickets, and stores decisions in SQLite. Review and approval use separate demo names. Use the sidebar to move between the queue, evaluation, Spark runs, and corrections.
 
 A short demo sequence:
 
-1. Select **Run demo replay**. Follow the Prefect flow and Spark application under **Spark runs**.
-2. Open the completed batch in **Review queue**. Inspect the queue reason, original message, and model alternatives. For the card-number compromise case, choose **Suggest corrected intent**, select **Compromised card**, and save a reason.
-3. Switch to **Approver**, enter a different demo name, and approve the correction. Open **Corrections and models** to see both audit events and train a candidate. Follow the job under **Spark runs**, then return to compare validation metrics.
+1. Select **Run demo replay** and wait for the completed batch in **Review queue**. The queue shows the scoring status, and **Spark runs** has the underlying run log.
+2. Select the ticket row and inspect its queue reason, message, and model alternatives. For the card-number compromise case, choose **Suggest corrected intent**, select **Compromised card**, enter a reason, and use **Save and next**.
+3. Switch to **Approver**, enter a different demo name, and open the pending correction in **Awaiting approval**. Approve it and open **Corrections and models** to see both audit events, train a candidate, and compare validation metrics as the job completes.
 4. Open **Queue evaluation** to compare the three policies at a common budget. **Spark runs** also shows measured file-layout results.
 
 The app keeps the baseline as the scoring model. A candidate uses only approved synthetic corrections and the original fit split. Live deployment would require bank-managed identity, access control, and approved data handling.

@@ -58,20 +58,51 @@ class StoreTests(unittest.TestCase):
 
     def test_approval_requires_separate_actor_and_persists(self):
         self.store.record("case", "propose", "Reviewer", "Reported card compromise", 22)
+        proposal = self.store.decisions("case")[0]["id"]
         self.assertEqual(self.store.approved(), [])
         with self.assertRaises(ValueError):
-            self.store.record("case", "approve", "reviewer", "Unable to approve own proposal.")
-        self.store.record("case", "approve", "Approver", "Accepted.")
+            self.store.record("case", "approve", "reviewer", "Unable to approve own proposal.", proposal_id=proposal)
+        self.store.record("case", "approve", "Approver", "Accepted.", proposal_id=proposal)
         reopened = ReviewStore(self.path)
         self.assertEqual(reopened.batch_states(self.batch), {"case": "approve"})
         self.assertEqual(reopened.approved()[0]["label"], 22)
+        self.assertEqual(reopened.approved()[0]["proposal_id"], proposal)
         self.assertEqual([row["action"] for row in reopened.decisions()], ["approve", "propose"])
 
     def test_cannot_record_decision_again_after_approval(self):
         self.store.record("case", "propose", "Reviewer", "Reported card compromise", 22)
-        self.store.record("case", "approve", "Approver", "Accepted.")
+        proposal = self.store.decisions("case")[0]["id"]
+        self.store.record("case", "approve", "Approver", "Accepted.", proposal_id=proposal)
         with self.assertRaises(ValueError):
             self.store.record("case", "approve", "Second approver", "Duplicate.")
+
+    def test_stale_approval_cannot_resolve_a_replacement_proposal(self):
+        self.store.record("case", "propose", "Reviewer A", "First proposal", 22)
+        first = self.store.pending_approvals()[0]["proposal_id"]
+        another_session = ReviewStore(self.path)
+        another_session.record("case", "reject", "Approver B", "First resolved", proposal_id=first)
+        another_session.record("case", "propose", "Reviewer C", "New proposal", 16)
+        with self.assertRaisesRegex(ValueError, "proposal changed"):
+            self.store.record("case", "approve", "Approver A", "Based on first proposal", proposal_id=first)
+        second = self.store.pending_approvals()[0]["proposal_id"]
+        self.store.record("case", "approve", "Approver A", "Checked again", proposal_id=second)
+        self.assertEqual(self.store.approved()[0]["label"], 16)
+
+    def test_snapshot_and_queue_scope_survive_reopen(self):
+        batch = self.store.create_job("replay", "Reviewer")
+        self.store.start(batch)
+        tickets = [{"event_id": event, "batch_id": batch, "message_id": event,
+                    "model_version": "baseline", "predicted_label": 25} for event in ("inside", "outside")]
+        entry = {"event_id": "inside", "queue_position": 1, "queue_reason": "Priority alternatives"}
+        snapshot = {"slots": 1, "queue": [entry]}
+        self.store.finish(batch, {"rows": 2}, tickets, snapshot=snapshot)
+        for event in ("inside", "outside"):
+            self.store.record(event, "confirm", "Reviewer", "Correct")
+        reopened = ReviewStore(self.path)
+        self.assertEqual(reopened.batch_snapshot(batch), snapshot)
+        self.assertEqual(reopened.decisions("inside")[0]["review_scope"], "queue")
+        self.assertEqual(reopened.decisions("outside")[0]["review_scope"], "outside_queue")
+        self.assertIsNone(reopened.batch_snapshot(self.batch))
 
     def test_one_active_job_and_retrain_snapshot_once(self):
         params = {"corrections": [{"approval_id": 1}]}
