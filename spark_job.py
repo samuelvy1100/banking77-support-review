@@ -5,7 +5,7 @@ from time import perf_counter
 
 from pyspark.ml import Pipeline, PipelineModel
 from pyspark.ml.classification import LogisticRegression
-from pyspark.ml.feature import CountVectorizer, IDF, RegexTokenizer
+from pyspark.ml.feature import CountVectorizer, IDF, NGram, RegexTokenizer, SQLTransformer
 from pyspark.ml.functions import vector_to_array
 from pyspark.sql import SparkSession, functions as F
 
@@ -62,18 +62,27 @@ def fit(spark, args):
     if (checks.rows != checks.ids or checks.invalid or checks.classes != 77
             or checks.first_label != 0 or checks.last_label != 76):
         raise ValueError("Training requires unique IDs, nonblank text, and all 77 intent IDs.")
-    if (not args.corrections and checks.rows != COUNTS["fit"]) or checks.rows < COUNTS["fit"]:
+    expected = args.expected_fit_rows
+    if (not args.corrections and checks.rows != expected) or checks.rows < expected:
         raise ValueError("Training row count does not match the frozen fit split.")
 
-    stages = [
-        RegexTokenizer(inputCol="text", outputCol="tokens", pattern=r"[^\p{L}\p{N}]+"),
-        CountVectorizer(inputCol="tokens", outputCol="term_counts", vocabSize=20000, minDF=2.0),
+    stages = [RegexTokenizer(inputCol="text", outputCol="tokens", pattern=r"[^\p{L}\p{N}]+")]
+    term_column = "tokens"
+    if args.bigrams:
+        stages.extend([
+            NGram(n=2, inputCol="tokens", outputCol="bigrams"),
+            SQLTransformer(statement="SELECT *, concat(tokens, bigrams) AS terms FROM __THIS__"),
+        ])
+        term_column = "terms"
+    stages.extend([
+        CountVectorizer(inputCol=term_column, outputCol="term_counts", vocabSize=20000, minDF=2.0),
         IDF(inputCol="term_counts", outputCol="features"),
         LogisticRegression(family="multinomial", maxIter=40, regParam=0.05),
-    ]
+    ])
     model = Pipeline(stages=stages).fit(training)
     model.save(args.model)
-    return {"rows": checks.rows, "model": args.model, "model_version": args.version}
+    return {"rows": checks.rows, "model": args.model, "model_version": args.version,
+            "bigrams": args.bigrams}
 
 
 def transform(model, incoming, version):
@@ -89,7 +98,8 @@ def validate_scored(incoming, scored, version):
         F.count("*").alias("rows"), F.countDistinct("event_id").alias("events"),
         F.sum(F.when(
             F.col("model_version").isNull() | (F.col("model_version") != version)
-            | F.col("predicted_label").isNull() | (F.size("probabilities") != 77), 1,
+            | F.col("predicted_label").isNull() | F.col("probabilities").isNull()
+            | (F.size("probabilities") != 77), 1,
         ).otherwise(0)).alias("invalid"),
     ).first()
     expected = incoming.select(*SCORE_COLUMNS)
@@ -124,21 +134,28 @@ def benchmark(spark, args):
         raise ValueError("Use at least two timed runs for each layout.")
     if exists(spark, args.output) or exists(spark, args.work):
         raise ValueError("Choose fresh benchmark work and output paths.")
-    replay = spark.read.parquet(args.input).select(*SCORE_COLUMNS)
+    replay = spark.read.parquet(args.input)
     base_rows = replay.count()
-    if base_rows != COUNTS["replay"]:
-        raise ValueError("The benchmark needs the complete unexpanded replay split.")
+    expected = args.expected_input_rows
+    if base_rows != expected or set(replay.columns) != set(SCORE_COLUMNS):
+        raise ValueError(f"The benchmark needs all {expected:,} expected scoring rows.")
     model = PipelineModel.load(args.model)
     measurements = []
     for multiple in args.multipliers:
-        expanded = replay.crossJoin(spark.range(multiple).withColumnRenamed("id", "copy")).select(
-            F.concat_ws("-", "event_id", F.col("copy")).alias("event_id"), "message_id", "text",
-        )
+        expanded = replay
+        if multiple != 1:
+            expanded = replay.crossJoin(spark.range(multiple).withColumnRenamed("id", "copy")).select(
+                F.concat_ws("-", "event_id", F.col("copy")).alias("event_id"), "message_id", "text",
+            )
+        layouts = {}
         for files in (2, 16):
             input_path = f"{args.work}/input-{multiple}x-{files}-files"
             expanded.repartition(files, "event_id").write.parquet(input_path)
-            size = parquet_stats(spark, input_path)
-            for trial in range(1, args.repeats + 1):
+            layouts[files] = (input_path, parquet_stats(spark, input_path))
+        for trial in range(1, args.repeats + 1):
+            order = (2, 16) if trial % 2 else (16, 2)
+            for files in order:
+                input_path, size = layouts[files]
                 output = f"{args.work}/scored-{multiple}x-{files}-files-{trial}"
                 began = perf_counter()
                 incoming = spark.read.parquet(input_path)
@@ -157,7 +174,7 @@ def benchmark(spark, args):
     if not retry["reused"]:
         raise RuntimeError("Retry did not reuse the completed output.")
     write_json(spark, args.output, measurements)
-    return {"measurements": len(measurements), "retry_rows": retry["rows"],
+    return {"measurements": len(measurements), "input_rows": base_rows, "retry_rows": retry["rows"],
             "retry_reused": retry["reused"], "output": args.output}
 
 
@@ -175,10 +192,13 @@ def main():
             sub.add_argument("--output", required=True)
         if name == "fit":
             sub.add_argument("--corrections")
+            sub.add_argument("--expected-fit-rows", type=int, default=COUNTS["fit"])
+            sub.add_argument("--bigrams", action="store_true")
         if name == "benchmark":
             sub.add_argument("--work", required=True)
             sub.add_argument("--repeats", type=int, default=3)
             sub.add_argument("--multipliers", type=int, choices=(1, 10, 100), nargs="+", default=[1, 10, 100])
+            sub.add_argument("--expected-input-rows", type=int, default=COUNTS["replay"])
         sub.set_defaults(function=function)
 
     args = parser.parse_args()
