@@ -9,8 +9,8 @@ Use Python 3.11 and JDK 17. Set `JAVA_HOME` to the JDK 17 installation for the S
 ```sh
 python -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements-project.txt
-python -m streamlit run streamlit_app.py
+python -m pip install -r requirements-project.txt -e .
+python -m streamlit run banking77/review/streamlit_app.py
 ```
 
 If the app opens with no prepared data, run the build below before starting a demo replay. Prepared artifacts live in `artifacts/project/`. The app binds to localhost, uses synthetic inbox tickets, and stores decisions in SQLite. Review and approval use separate demo names. Use the sidebar to move between the queue, evaluation, Spark runs, and corrections.
@@ -29,8 +29,8 @@ The app keeps the baseline as the scoring model. A candidate uses only approved 
 Work from the repository root in a fresh checkout or a fresh artifact directory. Set `MPLCONFIGDIR` to a writable location when running in a restricted shell. The first two commands can download the pinned BANKING77 training shard.
 
 ```sh
-python eda.py
-python prepare_data.py
+python -m banking77.data.eda
+python -m banking77.data.prepare_data
 P="$PWD/artifacts/project"
 ```
 
@@ -54,18 +54,18 @@ for split in validation replay; do
     --version baseline-v1 --output "$P/scored/$split" --run-info "$P/spark-runs/$split"
 done
 
-python evaluate.py freeze
-python evaluate.py measure validation
-python evaluate.py measure replay
+python -m banking77.evaluation.evaluate freeze
+python -m banking77.evaluation.evaluate measure validation
+python -m banking77.evaluation.evaluate measure replay
 ```
 
 Once model and queue decisions are frozen, prepare the pinned official test shard, score the 3,080 messages, and run the final evaluation. The evaluation command preserves an existing test result.
 
 ```sh
-python prepare_data.py --official-test
+python -m banking77.data.prepare_data --official-test
 scripts/submit.sh score --input "$P/data/test.parquet" --model "$P/models/baseline-v1" \
   --version baseline-v1 --output "$P/scored/test" --run-info "$P/spark-runs/test"
-python evaluate.py measure test
+python -m banking77.evaluation.evaluate measure test
 ```
 
 Spark scores label-free Parquet. The evaluator joins labels by stable message ID and performs the overlap check. For each split, one static batch supplies all policy candidates. All three queues draw from routine predictions, with the review cap set to 10% of all batch messages. The security-aware score combines top-two uncertainty and summed priority probability at equal weights, with a 10% random exploration share. Policies and seeds are saved in `policy.json`.

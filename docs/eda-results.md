@@ -17,10 +17,10 @@ Zero duplicate groups cross splits. The six priority intents have 12 to 27 rows 
 
 ## Reproduce
 
-From the project root, use Python 3.11 in `dsan`. If needed, install the pinned packages with `conda run -n dsan python -m pip install -r requirements-eda.txt`.
+From the project root, use Python 3.11 in `dsan`. If needed, install the pinned packages with `conda run -n dsan python -m pip install -r requirements-eda.txt -e .`.
 
 ```sh
-conda run -n dsan python eda.py
+conda run -n dsan python -m banking77.data.eda
 ```
 
-Open `eda.ipynb` in `dsan` for charts and examples. The script verifies the pinned training shard checksum and uses seed 6000. It writes the label-free split manifest, support tables, plots, and run metadata to `artifacts/eda/`. Message IDs use the pinned shard's source row numbers.
+Open the [EDA notebook](../notebooks/eda.ipynb) in `dsan` for charts and examples. The script verifies the pinned training shard checksum and uses seed 6000. It writes the label-free split manifest, support tables, plots, and run metadata to `artifacts/eda/`. Message IDs use the pinned shard's source row numbers.

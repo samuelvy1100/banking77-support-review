@@ -14,8 +14,8 @@ import pandas as pd
 from scipy.cluster.hierarchy import DisjointSet
 from sklearn.feature_extraction.text import TfidfVectorizer
 
-from eda import PRIORITY, SEED, SHA256, SIMILARITY, normalize
-from prepare_data import TEST_SHA256
+from banking77.data.eda import PRIORITY, SEED, SHA256, SIMILARITY, normalize
+from banking77.data.prepare_data import TEST_SHA256
 
 COURSE_SHA = "50f59ede7c419ccf81d5782c283b85d3ae3945d76335eb798f0530ff5b5c7732"
 BASE_SPLIT_SHA = "1c70be4901e68c633c6dd68ad797a213f0714279a3ec58766158392ad93c7402"

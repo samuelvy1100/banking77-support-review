@@ -19,6 +19,7 @@ if [[ -e "$trial" ]]; then
 fi
 mkdir -p "$trial"
 cd "$repo"
+export PYTHONPATH="$repo${PYTHONPATH:+:$PYTHONPATH}"
 
 export SPARK_LOCAL_IP="${SPARK_LOCAL_IP:-127.0.0.1}"
 export SPARK_LOCAL_HOSTNAME="${SPARK_LOCAL_HOSTNAME:-localhost}"
@@ -36,17 +37,17 @@ spark() {
         --conf spark.driver.extraJavaOptions=-XX:ActiveProcessorCount=6 "$@"
 }
 
-spark audit_expanded_spark.py --messages "$messages" --manifest "$manifest" --output "$prepared" --lock "$lock"
+spark banking77/spark/audit_expanded_spark.py --messages "$messages" --manifest "$manifest" --output "$prepared" --lock "$lock"
 
 score() {
     local split="$1" version="$2" model="$3"
-    spark spark_job.py score --input "$prepared/$split" --output "$trial/$split/$version" \
+    spark banking77/spark/spark_job.py score --input "$prepared/$split" --output "$trial/$split/$version" \
         --model "$model" --version "$version" --run-info "$trial/runs/$split-$version"
 }
 
 score validation "$incumbent" "$baseline/models/$incumbent"
 for version in expanded-unigrams-v1 expanded-bigrams-v1; do
-    command=(spark_job.py fit --input "$prepared/fit" --model "$trial/models/$version" --version "$version"
+    command=(banking77/spark/spark_job.py fit --input "$prepared/fit" --model "$trial/models/$version" --version "$version"
              --expected-fit-rows "$fit_rows" --run-info "$trial/runs/fit-$version")
     if [[ "$version" == expanded-bigrams-v1 ]]; then command+=(--bigrams); fi
     spark "${command[@]}"
@@ -54,7 +55,7 @@ for version in expanded-unigrams-v1 expanded-bigrams-v1; do
 done
 
 compare() {
-    python expanded_evaluate.py "$1" --trial "$trial" --prepared "$prepared" --baseline "$baseline" --lock "$lock"
+    python -m banking77.evaluation.expanded_evaluate "$1" --trial "$trial" --prepared "$prepared" --baseline "$baseline" --lock "$lock"
 }
 compare validation
 selected="$(python -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$trial/selection.json")"
@@ -62,6 +63,6 @@ score test "$incumbent" "$baseline/models/$incumbent"
 score test "$selected" "$trial/models/$selected"
 compare test
 
-spark spark_job.py benchmark --input "$prepared/benchmark" --model "$baseline/models/$incumbent" \
+spark banking77/spark/spark_job.py benchmark --input "$prepared/benchmark" --model "$baseline/models/$incumbent" \
     --version "$incumbent" --multipliers 1 --expected-input-rows "$benchmark_rows" --work "$trial/benchmark-work" \
     --output "$trial/benchmark-results" --run-info "$trial/runs/benchmark"

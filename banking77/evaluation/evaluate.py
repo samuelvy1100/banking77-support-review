@@ -8,7 +8,8 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import accuracy_score, confusion_matrix, f1_score
 
-from prepare_data import PROJECT, write_json
+from banking77.data.prepare_data import write_json
+from banking77.paths import PROJECT
 
 POLICIES = ("Security-aware", "Uncertainty only", "Random")
 BUDGETS = (0.05, 0.10, 0.15, 0.20, 0.30)

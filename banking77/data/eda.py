@@ -19,7 +19,8 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from sklearn.feature_extraction.text import TfidfVectorizer
 
-ROOT = Path(__file__).resolve().parent
+from banking77.paths import ROOT
+
 SOURCE = ROOT / "data/banking77/train.parquet"
 OUTPUT = ROOT / "artifacts/eda"
 REVISION = "1846984189f2bc0ac51c6fc3a600fa9e1714e0c6"

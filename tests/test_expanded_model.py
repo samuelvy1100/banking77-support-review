@@ -4,8 +4,8 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from evaluate import add_scores, new_policy, select_queue, summarize
-from expanded_evaluate import assess, qualifies, queue_indices
+from banking77.evaluation.evaluate import add_scores, new_policy, select_queue, summarize
+from banking77.evaluation.expanded_evaluate import assess, qualifies, queue_indices
 
 
 class ExpandedEvaluationTests(unittest.TestCase):

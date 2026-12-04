@@ -1,73 +1,89 @@
 # Banking77 support review
 
-Which routine support requests should a reviewer check first? This DSAN 6000 project gives three queues the same budget of up to 10% of all messages. One picks at random, one picks the smallest gap between the top two predictions, and one also weighs the probability of six priority intents. We count how many misrouted priority requests each queue catches.
+Which banking support tickets should a reviewer check first when time is limited? This DSAN 6000 project tests how to catch more priority requests, such as a compromised card, that a classifier has sent to routine support. Every queue gets up to **10 reviews per 100 incoming tickets**. The demo lets reviewers inspect the suggested route, correct it, and see what happened to the correction.
 
-Spark trains and scores a 77-intent classifier. Prefect runs demo replay and candidate training. Streamlit shows the queue, review decisions, and evaluation results.
+## How it works
 
-## Project status | December 3, 2026
+- **Data.** PolyAI Banking77 has 77 support intents. The expanded course dataset has **1,175,670 messages**, including 13,069 originals and 1,162,601 synthetic variants. Spark writes Parquet message and summary tables. The frozen split keeps detected groups of related requests together. [EDA notebook](notebooks/eda.ipynb) · [Split audit](docs/expanded-split.md)
+- **Model and queue.** Spark trains a TF-IDF and multinomial logistic regression classifier. I compared random selection, uncertainty based on the gap between the top two predictions, and a security-aware score that also considers six priority intents. For the expanded experiment, I trained versions with and without word bigrams and chose the model and ranking rule on validation before testing on held-out messages.
+- **Review workflow.** Prefect runs the 20-ticket demo and candidate training. In Streamlit, **Save and next** advances the queue in one click. Approvers see pending corrections across batches and decide on the exact proposal shown. SQLite keeps decision reasons, each new batch's original queue, and the approvals used to train a candidate.
 
-**Expanded data.** Spark processed the full course CSV into Parquet and verified all 77 intents in each of seven sources. The grouped split contains 938,662 fit, 118,525 validation, and 118,483 test messages. The final comparison excluded 170 test messages with prior baseline exposure. On the remaining 118,313 messages, the expanded bigram candidate reduced pooled priority misses after review from 10.79 to 0.08 per 1,000 incoming messages. On the original-message cohort, misses after review rose from 2.40 to 2.71 per 1,000 and macro-F1 fell from 0.824 to 0.722. The demo uses the original baseline. [Expanded comparison and benchmark](docs/expanded-migration.md)
+## Results
 
-**Original baseline.** On the 3,080-message official test, the classifier sent 17 priority requests to routine support. With 308 review slots, security-aware review caught 12.07 on average, uncertainty-only caught 5, and random review caught 2.07. The averages use 30 seeds.
+### Original Banking77 test
 
-The course file contains 13,069 original messages and 1,162,601 synthetic messages. Its original portion has 10 fewer training rows and 4 fewer test rows than the published PolyAI release of 13,083. Streamlit shows both evaluation experiments. The expanded benchmark ran locally, and AWS EMR timings are pending authenticated cluster access.
+The original model is a **multinomial logistic regression classifier** trained in Spark on 7,008 messages. It uses TF-IDF to weight individual words and predicts one of 77 support intents. On the 3,080-message test set, it reached **82.3% accuracy**. It routed 17 tickets with a priority label to routine support. We count those tickets as priority misses.
 
-[Spark report](docs/expanded-spark-report.pdf) · [Migration plan and checks](docs/expanded-migration.md) · [Original model results](docs/final-results.md)
+Each queue had 308 review slots. The security-aware queue filled 277 slots by ranking tickets on model uncertainty and priority-intent probability, then drew 31 more from the remaining routine predictions. Only those random picks varied across the 30 runs. The queue caught 12 of the 17 misses in 28 runs and 13 in two runs. That is **12.07 misses caught on average**, or about **71%**. Uncertainty-only review caught **5** priority misses, and random review averaged **2.07**. Uncertainty-only review caught more intent errors overall. [Original results](docs/final-results.md)
 
-## Reproduce the expanded-data run
+### Expanded model comparison
 
-From the repository root, use Python 3.11 and JDK 17. Set `JAVA_HOME` to the JDK installation.
+The expanded candidate used the same type of classifier, **multinomial logistic regression**, trained on 938,662 messages. It added TF-IDF features for pairs of consecutive words such as *card stolen*, alongside individual words. With the same priority-only ranking rule on expanded validation, the bigram model left **0.02** priority misses per 1,000 messages after review, compared with **54.22** for the model using individual words alone.
+
+On the **118,313-message expanded holdout**, the selected bigram model and its priority-only queue left fewer misses overall than the original model and its security-aware queue under the same 10% budget. The demo keeps the original model because it performed better on original messages. [Expanded results](docs/expanded-migration.md#expanded-model-and-queue-results) · [Run records](docs/expanded-results.json)
+
+| Expanded holdout measure | Original model | Bigram candidate |
+| --- | ---: | ---: |
+| Priority misses left per 1,000 messages, all tickets | 10.79 | 0.08 |
+| Priority misses left per 1,000 messages, original tickets | 2.40 | 2.71 |
+| Macro-F1, original tickets | 0.824 | 0.722 |
+
+### Spark benchmark
+
+On one Mac, Spark read, scored, and wrote 1,175,670 rows in a median of **11.31 seconds with two Parquet files** and **5.97 seconds with sixteen**. A retry verified one prediction per event. Live AWS EMR timing is pending authenticated cluster access. [Benchmark](docs/expanded-migration.md#expanded-local-spark-benchmark) · [EMR instructions](docs/expanded-migration.md#reproduce-the-checks)
+
+## Run the demo
+
+Use Python 3.11 and JDK 17. Set `JAVA_HOME` to the JDK 17 directory and run these commands from the repository root.
 
 ```sh
 python3.11 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements-project.txt
+python -m pip install -r requirements-project.txt -e .
+```
+
+If `artifacts/project/` contains the baseline model and policy, start Streamlit. In a fresh checkout, follow the baseline build guide first. [Baseline commands](docs/baseline-reproduction.md#rebuild-the-baseline-and-measurements)
+
+```sh
+python -m streamlit run banking77/review/streamlit_app.py
+```
+
+1. In **Review queue**, select **Run demo replay**. Open a scored ticket and record a decision or suggest a corrected intent.
+2. Switch to **Approver** with a different demo name. Review the proposal in **Awaiting approval** and record your decision.
+3. Open **Corrections and models** to find the decision history and train a candidate from approved corrections. Use **Queue evaluation** and **Spark runs** to inspect the measured results.
+
+## Reproduce the expanded experiment
+
+For a fresh run, build the original baseline through the official test, then prepare the course data. If you already have the Parquet tables and frozen split, start with verification below.
+
+```sh
 mkdir -p data/banking77
 CSV=data/banking77/banking77_expanded.csv
 curl --fail --location --retry 2 -o "$CSV" \
   https://dsan6000-final.s3.amazonaws.com/banking77/banking77_expanded.csv
 SHA=50f59ede7c419ccf81d5782c283b85d3ae3945d76335eb798f0530ff5b5c7732
-echo "$SHA  $CSV" | shasum -a 256 -c - && \
-spark-submit --master 'local[2]' --conf spark.sql.shuffle.partitions=8 \
-  expanded_olap.py --input "$CSV" --output artifacts/expanded/course-v1
+printf '%s  %s\n' "$SHA" "$CSV" | shasum -a 256 -c - && \
+  spark-submit --master 'local[2]' --conf spark.sql.shuffle.partitions=8 \
+    banking77/spark/expanded_olap.py --input "$CSV" --output artifacts/expanded/course-v1 && \
+  python -m banking77.data.expanded_split freeze
 ```
 
-Use a fresh output path for a rerun. Open `run_info/part-*` inside that path to check the row count, label coverage, and Spark application ID. The `messages` table preserves one row per CSV record. Join `source_intent` to `intents` on `label` for counts and average message length by source and named intent.
-
-The course download URI is `s3://dsan6000-final/banking77/banking77_expanded.csv`. On a Spark cluster configured with S3A, pass `s3a://dsan6000-final/banking77/banking77_expanded.csv` as input and a fresh writable cluster path as output.
-
-## Reproduce the split
-
-The split uses the pinned course CSV, both official PolyAI shards, and the original EDA manifest. In a fresh checkout, run the following after the Parquet build:
+Use a fresh output directory. The script audits the data, trains and compares the models, and measures the local Spark benchmark.
 
 ```sh
-python eda.py
-REV=1846984189f2bc0ac51c6fc3a600fa9e1714e0c6
-curl --fail --location --retry 2 -o data/banking77/test.parquet \
-  "https://huggingface.co/datasets/PolyAI/banking77/resolve/$REV/data/test-00000-of-00001.parquet"
-python expanded_split.py freeze
-```
-
-For an existing split, start here. Verification checks the saved artifact against the [release lock](docs/expanded-split-lock.json). The Spark audit joins the manifest to the OLAP facts before any fitting or scoring.
-
-```sh
-python expanded_split.py verify
-spark-submit --master 'local[2]' --conf spark.sql.shuffle.partitions=8 \
-  audit_expanded_spark.py --messages artifacts/expanded/course-v1/messages \
-  --manifest artifacts/expanded/split-v1/manifest.parquet
+python -m banking77.data.expanded_split verify && \
+  scripts/expanded_experiment.sh \
+    artifacts/expanded/course-v1/messages artifacts/expanded/split-v1/manifest.parquet \
+    artifacts/project artifacts/expanded/model-trial-v1
 python -m unittest discover -s tests -v
 ```
 
-## Run the review demo
+## Repository layout
 
-In a fresh checkout, [build the original model and measurements](docs/baseline-reproduction.md) first. With the environment active and baseline artifacts in place, run:
+- `banking77/data/` holds data preparation, EDA, and split verification.
+- `banking77/spark/` holds Parquet processing, model training, and scoring.
+- `banking77/evaluation/` holds the queue policies and evaluation.
+- `banking77/review/` holds Streamlit, Prefect, and the SQLite review store.
+- `scripts/`, `tests/`, `notebooks/`, and `docs/` hold the commands, checks, analysis, and project reports. Generated files live in `data/` and `artifacts/`.
 
-```sh
-python -m streamlit run streamlit_app.py
-```
-
-Select **Run demo replay** to score 20 demo tickets. Open a ticket by selecting its row, then use **Save and next** to continue. Switch to **Approver** with a separate demo name to open proposals across batches. **Corrections and models** shows the candidate comparison and searchable decision history. Run `python -m unittest discover -s tests -v` to check split integrity, queue selection, and review approvals.
-
-Update the status table, measured results, and reproduction commands in the same change that completes each migration phase.
-
-Original dataset: [PolyAI Banking77](https://huggingface.co/datasets/PolyAI/banking77), CC BY 4.0. [Casanueva et al. (2020)](https://aclanthology.org/2020.nlp4convai-1.5/).
+Original data is available under CC BY 4.0. [PolyAI Banking77](https://huggingface.co/datasets/PolyAI/banking77) · [Casanueva et al. (2020)](https://aclanthology.org/2020.nlp4convai-1.5/).

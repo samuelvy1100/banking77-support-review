@@ -20,4 +20,4 @@ exec "$spark_submit" --master "${SPARK_MASTER:-local[2]}" \
     --conf spark.eventLog.enabled=true --conf "spark.eventLog.dir=file://$cluster/events" \
     --conf spark.driver.extraJavaOptions=-XX:ActiveProcessorCount=4 \
     --conf spark.executor.extraJavaOptions=-XX:ActiveProcessorCount=4 \
-    "$repo/spark_job.py" "$@"
+    "$repo/banking77/spark/spark_job.py" "$@"

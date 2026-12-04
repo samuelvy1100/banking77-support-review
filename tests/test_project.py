@@ -6,8 +6,8 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from evaluate import add_scores, new_policy, select_queue
-from review_store import ReviewStore
+from banking77.evaluation.evaluate import add_scores, new_policy, select_queue
+from banking77.review.review_store import ReviewStore
 
 
 class QueueTests(unittest.TestCase):

@@ -8,10 +8,9 @@ from urllib.request import urlretrieve
 import pandas as pd
 import pyarrow.parquet as pq
 
-from eda import OUTPUT, PRIORITY, REVISION, SOURCE, load_training, normalize
+from banking77.data.eda import OUTPUT, PRIORITY, REVISION, SOURCE, load_training, normalize
+from banking77.paths import PROJECT, ROOT
 
-ROOT = Path(__file__).resolve().parent
-PROJECT = ROOT / "artifacts/project"
 COUNTS = {"fit": 7008, "validation": 1502, "replay": 1493}
 TEST_SHA256 = "1f40f777c33f0edfa6c530ff84fe2878db6490838c12d22d036f626948905341"
 TEST_URL = (

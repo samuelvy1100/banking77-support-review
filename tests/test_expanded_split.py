@@ -6,8 +6,8 @@ import unittest
 
 import pandas as pd
 
-from eda import PRIORITY, normalize
-from expanded_split import (assign_groups, canonical_core, checksum, connect_wordings,
+from banking77.data.eda import PRIORITY, normalize
+from banking77.data.expanded_split import (assign_groups, canonical_core, checksum, connect_wordings,
                             core_index, find_cores, index_release, verify)
 from scipy.cluster.hierarchy import DisjointSet
 

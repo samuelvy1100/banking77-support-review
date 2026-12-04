@@ -6,7 +6,7 @@ from pathlib import Path
 
 from pyspark.sql import SparkSession, functions as F
 
-from spark_job import SCORE_COLUMNS, exists, write_json
+from banking77.spark.spark_job import SCORE_COLUMNS, exists, write_json
 
 
 def audit(spark, messages, manifest, output=None, lock=None):

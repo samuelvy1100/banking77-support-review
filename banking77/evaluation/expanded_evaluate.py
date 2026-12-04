@@ -9,8 +9,8 @@ import pandas as pd
 import pyarrow.dataset as ds
 from sklearn.metrics import f1_score
 
-from evaluate import add_scores, read_json, read_spark_json
-from prepare_data import write_json
+from banking77.data.prepare_data import write_json
+from banking77.evaluation.evaluate import add_scores, read_json, read_spark_json
 
 MODEL_VERSIONS = ("expanded-unigrams-v1", "expanded-bigrams-v1")
 

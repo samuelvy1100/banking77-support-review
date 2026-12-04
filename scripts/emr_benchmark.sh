@@ -49,7 +49,7 @@ case "$state" in
 esac
 staging="$(mktemp -d "$project/.emr.XXXXXX")"
 trap 'rm -rf "$staging"' EXIT
-aws_run s3 cp "$repo/spark_job.py" "$prefix/code/spark_job.py" --only-show-errors
+aws_run s3 cp "$repo/banking77/spark/spark_job.py" "$prefix/code/spark_job.py" --only-show-errors
 if [[ -d "$benchmark_input" ]]; then
     aws_run s3 cp "$benchmark_input/" "$remote_input/" --recursive --exclude "*.crc" --only-show-errors
 else

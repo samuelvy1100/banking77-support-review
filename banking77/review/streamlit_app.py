@@ -2,18 +2,18 @@
 from hashlib import sha256
 import json
 import os
-from pathlib import Path
 
 import altair as alt
 import pandas as pd
 import streamlit as st
 
-from workflow import launch, project_path, store_for
+from banking77.paths import ROOT
+from banking77.review.workflow import launch, project_path, store_for
 
 PROJECT = project_path()
 os.environ.setdefault("MPLCONFIGDIR", str(PROJECT / "mpl"))
 
-from evaluate import add_scores, read_json, read_spark_json, select_queue
+from banking77.evaluation.evaluate import add_scores, read_json, read_spark_json, select_queue
 
 ACTIONS = {"confirm": "Confirmed", "escalate": "Escalated", "propose": "Awaiting approval",
            "approve": "Approved", "reject": "Rejected", "pending": "Unreviewed"}
@@ -279,7 +279,7 @@ def review_page(store, policy, names, actor, role):
 
 def evaluation_page():
     st.title("Queue evaluation")
-    expanded = Path(__file__).parent / "docs/expanded-results.json"
+    expanded = ROOT / "docs/expanded-results.json"
     if expanded.is_file() and st.radio("Experiment", ["Original Banking77", "Expanded holdout"],
                                        horizontal=True) == "Expanded holdout":
         report = read_json(expanded)["test"]
@@ -362,7 +362,7 @@ def benchmark_panel():
         ("Spark local, expanded data", "benchmark-expanded-local"),
         ("AWS EMR / S3, expanded data", "benchmark-expanded-aws"),
     ) if (metrics / folder).is_dir()}
-    published = Path(__file__).parent / "docs/expanded-results.json"
+    published = ROOT / "docs/expanded-results.json"
     if published.is_file():
         options.setdefault("Spark local, expanded data", published)
     st.subheader("Parquet layout benchmark")

@@ -11,9 +11,9 @@ import sys
 
 import pandas as pd
 
-from evaluate import add_scores, read_json, read_spark_json, select_queue
-from prepare_data import PROJECT, ROOT
-from review_store import ReviewStore
+from banking77.evaluation.evaluate import add_scores, read_json, read_spark_json, select_queue
+from banking77.paths import PROJECT, ROOT
+from banking77.review.review_store import ReviewStore
 
 
 def project_path():
@@ -109,7 +109,7 @@ def launch(project, kind, actor, retry_of=None):
         log_dir.mkdir(parents=True, exist_ok=True)
         with (log_dir / f"{job_id}.log").open("ab") as log:
             subprocess.Popen(
-                [sys.executable, str(ROOT / "workflow.py"), "--project", str(project), "run", job_id],
+                [sys.executable, "-m", "banking77.review.workflow", "--project", str(project), "run", job_id],
                 cwd=ROOT, env=worker_env(project), stdin=subprocess.DEVNULL,
                 stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
             )
@@ -192,7 +192,7 @@ def run_job(project, job_id):
 
         @flow(name="BANKING77 candidate retraining")
         def retrain():
-            from evaluate import evaluate_predictions
+            from banking77.evaluation.evaluate import evaluate_predictions
 
             store.attach_prefect(job_id, flow_run.id)
             if any(digest(project / name) != expected for name, expected in params["input_hashes"].items()):
