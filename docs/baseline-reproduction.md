@@ -18,8 +18,8 @@ If the app opens with no prepared data, run the build below before starting a de
 A short demo sequence:
 
 1. Select **Run demo replay** and wait for the completed batch in **Review queue**. The queue shows the scoring status, and **Spark runs** has the underlying run log.
-2. Select the ticket row and inspect its queue reason, message, and model alternatives. For the card-number compromise case, choose **Suggest corrected intent**, select **Compromised card**, enter a reason, and use **Save and next**.
-3. Switch to **Approver**, enter a different demo name, and open the pending correction in **Awaiting approval**. Approve it and open **Corrections and models** to see both audit events, train a candidate, and compare validation metrics as the job completes.
+2. Select the ticket row and inspect its queue reason, message, and model alternatives. For the card-number compromise case, choose **Suggest correction**, select **Compromised card** and a reason, then use **Save and next**. Notes are optional and limited to 100 characters.
+3. Switch to **Approver** with a different demo name and open the proposal in **Awaiting approval**. To approve, confirm that the ticket text matches the proposed intent. Use **Decline** to return the ticket to review, or **Adjust** to propose a revised intent for another approver. After approval, open **Corrections and models** to see the audit history and train a candidate.
 4. Open **Queue evaluation** to compare the three policies at a common budget. **Spark runs** also shows measured file-layout results.
 
 The app keeps the baseline as the scoring model. A candidate uses only approved synthetic corrections and the original fit split. Live deployment would require bank-managed identity, access control, and approved data handling.

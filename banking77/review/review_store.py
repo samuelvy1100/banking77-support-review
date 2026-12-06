@@ -37,7 +37,8 @@ CREATE TABLE IF NOT EXISTS decisions (
     corrected_label INTEGER,
     created_at TEXT NOT NULL,
     proposal_id INTEGER REFERENCES decisions(id),
-    review_scope TEXT CHECK(review_scope IN ('queue', 'outside_queue'))
+    review_scope TEXT CHECK(review_scope IN ('queue', 'outside_queue')),
+    notes TEXT NOT NULL DEFAULT '' CHECK(length(notes) <= 100)
 );
 CREATE INDEX IF NOT EXISTS decisions_by_event ON decisions(event_id, id DESC);
 CREATE TABLE IF NOT EXISTS batch_snapshots (
@@ -46,12 +47,34 @@ CREATE TABLE IF NOT EXISTS batch_snapshots (
 );
 """
 
-TRANSITIONS = {
-    None: {"confirm", "escalate", "propose"},
-    "escalate": {"propose"},
-    "reject": {"confirm", "escalate", "propose"},
-    "propose": {"approve", "reject"},
+REVIEW_ACTIONS = ("confirm", "escalate", "propose")
+ROLE_ACTIONS = {
+    "Reviewer": {"pending": REVIEW_ACTIONS, "reject": REVIEW_ACTIONS, "escalate": ("propose",)},
+    "Approver": {"propose": ("approve", "reject", "adjust")},
 }
+APPROVAL_CONFIRMATION = "The ticket text matches the proposed intent"
+CORRECTION_REASONS = ("Apply correct intent category", "Use a more specific intent")
+DECISION_REASONS = {
+    "confirm": ("Predicted intent fits the ticket", "Ticket matches routing guidance"),
+    "escalate": ("Potential priority issue", "Needs a specialist", "More information is needed"),
+    "propose": CORRECTION_REASONS,
+    "approve": (APPROVAL_CONFIRMATION,),
+    "reject": ("Current route fits the ticket", "Insufficient evidence for the proposal", "More information is needed"),
+    "adjust": CORRECTION_REASONS,
+}
+NOTES_LIMIT = 100
+
+
+def available_actions(role, status):
+    return ROLE_ACTIONS.get(role, {}).get(status, ())
+
+
+def intent_options(predicted_label, proposal_label=None):
+    return [label for label in range(77) if label not in (predicted_label, proposal_label)]
+
+
+def same_operator(actor, proposed_by):
+    return actor.strip().casefold() == proposed_by.strip().casefold()
 
 
 def timestamp():
@@ -77,6 +100,8 @@ class ReviewStore:
             if "review_scope" not in columns:
                 db.execute("""ALTER TABLE decisions ADD COLUMN review_scope TEXT
                     CHECK(review_scope IN ('queue', 'outside_queue'))""")
+            if "notes" not in columns:
+                db.execute("ALTER TABLE decisions ADD COLUMN notes TEXT NOT NULL DEFAULT '' CHECK(length(notes) <= 100)")
 
     def connect(self):
         db = sqlite3.connect(self.path, timeout=10)
@@ -162,7 +187,8 @@ class ReviewStore:
         return json.loads(rows[0]["payload"]) if rows else None
 
     def pending_approvals(self):
-        return self.read("""SELECT tickets.*, decisions.id AS proposal_id, decisions.created_at
+        return self.read("""SELECT tickets.*, decisions.id AS proposal_id, decisions.created_at,
+                   decisions.actor AS proposal_actor
             FROM tickets JOIN decisions ON decisions.event_id=tickets.event_id
             WHERE decisions.action='propose' AND decisions.id=(
                 SELECT max(id) FROM decisions WHERE event_id=tickets.event_id
@@ -193,41 +219,49 @@ class ReviewStore:
                ) WHERE tickets.batch_id=?""", (batch_id,),
         )}
 
-    def record(self, event_id, action, actor, reason, corrected_label=None, proposal_id=None):
-        actor, reason = actor.strip(), reason.strip()
-        if not actor or not reason:
-            raise ValueError("Enter a name and a reason for this decision.")
+    def record(self, event_id, action, actor, reason, corrected_label=None, proposal_id=None, *, role, notes=""):
+        actor = actor.strip()
+        if not actor:
+            raise ValueError("Enter a demo operator name.")
+        if len(notes) > NOTES_LIMIT:
+            raise ValueError(f"Notes must be {NOTES_LIMIT} characters or fewer.")
         with self.transaction() as db:
             ticket = db.execute("SELECT * FROM tickets WHERE event_id=?", (event_id,)).fetchone()
             if not ticket:
                 raise ValueError("Only tickets from a completed demo replay can be reviewed.")
             latest = db.execute("SELECT * FROM decisions WHERE event_id=? ORDER BY id DESC LIMIT 1",
                                 (event_id,)).fetchone()
-            current = latest["action"] if latest else None
-            if action not in TRANSITIONS.get(current, set()):
-                raise ValueError("This ticket changed or the requested action is unavailable.")
-            if action == "propose":
-                if corrected_label not in range(77) or corrected_label == ticket["predicted_label"]:
-                    raise ValueError("Select an intent different from the predicted intent.")
-            elif action in {"approve", "reject"}:
+            current = latest["action"] if latest else "pending"
+            if action not in available_actions(role, current):
+                raise ValueError("This ticket changed or the action is unavailable for your role.")
+            if reason not in DECISION_REASONS[action]:
+                if action == "approve":
+                    raise ValueError("Confirm that the ticket text matches the proposed intent.")
+                raise ValueError("Select a reason for this decision.")
+            if current == "propose":
                 if proposal_id != latest["id"]:
                     raise ValueError("The proposal changed. Refresh the ticket before deciding.")
-                if actor.casefold() == latest["actor"].casefold():
+                if same_operator(actor, latest["actor"]):
                     raise ValueError("Use a different demo identity to decide on a proposed correction.")
-                corrected_label = latest["corrected_label"]
             else:
-                corrected_label = None
-            if action not in {"approve", "reject"}:
                 proposal_id = None
+            if action in {"propose", "adjust"}:
+                proposed_label = latest["corrected_label"] if action == "adjust" else None
+                if corrected_label not in intent_options(ticket["predicted_label"], proposed_label):
+                    raise ValueError("Select a different intent for the correction.")
+            else:
+                corrected_label = latest["corrected_label"] if current == "propose" else None
             review_scope = None
             batch = db.execute("SELECT payload FROM batch_snapshots WHERE batch_id=?", (ticket["batch_id"],)).fetchone()
             if batch:
                 queue = json.loads(batch["payload"])["queue"]
                 review_scope = "queue" if any(row["event_id"] == event_id for row in queue) else "outside_queue"
             db.execute(
-                "INSERT INTO decisions (event_id, action, actor, reason, corrected_label, created_at, proposal_id, review_scope) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (event_id, action, actor, reason, corrected_label, timestamp(), proposal_id, review_scope),
+                """INSERT INTO decisions (event_id, action, actor, reason, corrected_label, created_at,
+                   proposal_id, review_scope, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                # An adjustment supersedes the proposal and remains in the approval queue.
+                (event_id, "propose" if action == "adjust" else action, actor, reason, corrected_label,
+                 timestamp(), proposal_id, review_scope, notes.strip()),
             )
 
     def approved(self):

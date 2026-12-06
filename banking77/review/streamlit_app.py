@@ -8,6 +8,9 @@ import pandas as pd
 import streamlit as st
 
 from banking77.paths import ROOT
+from banking77.review.review_store import (
+    APPROVAL_CONFIRMATION, DECISION_REASONS, NOTES_LIMIT, available_actions, intent_options, same_operator,
+)
 from banking77.review.workflow import launch, project_path, store_for
 
 PROJECT = project_path()
@@ -16,7 +19,19 @@ os.environ.setdefault("MPLCONFIGDIR", str(PROJECT / "mpl"))
 from banking77.evaluation.evaluate import add_scores, read_json, read_spark_json, select_queue
 
 ACTIONS = {"confirm": "Confirmed", "escalate": "Escalated", "propose": "Awaiting approval",
-           "approve": "Approved", "reject": "Rejected", "pending": "Unreviewed"}
+           "approve": "Approved", "reject": "Declined", "pending": "Unreviewed"}
+DECISION_LABELS = {
+    "confirm": "Confirm route", "escalate": "Escalate", "propose": "Suggest correction",
+    "approve": "Approve", "reject": "Decline", "adjust": "Adjust",
+}
+DECISION_HELP = {
+    "confirm": "Keep the predicted intent.",
+    "escalate": "Flag the ticket for further review.",
+    "propose": "Send a different intent for approval.",
+    "approve": "Accept the proposed intent.",
+    "reject": "Return the ticket to the reviewer queue.",
+    "adjust": "Send a revised intent for another approver to review.",
+}
 
 st.set_page_config(page_title="Banking support review", layout="wide")
 st.markdown("""
@@ -47,41 +62,62 @@ def intent_name(raw):
 
 def history_table(history, names):
     return pd.DataFrame([
-        {"Decision ID": row["id"], "Proposal ID": row["proposal_id"], "Action": ACTIONS[row["action"]],
+        {"Decision ID": row["id"], "Proposal ID": row["proposal_id"],
+         "Action": "Adjusted proposal" if row["action"] == "propose" and row["proposal_id"] is not None
+         else ACTIONS[row["action"]],
          "Operator": row["actor"], "Batch": row["batch_id"], "Ticket": row["message_id"],
-         "Prediction event": row["event_id"], "Predicted intent": names[row["predicted_label"]],
-         "Corrected intent": names[row["corrected_label"]] if row["corrected_label"] is not None else "",
+         "Prediction event": row["event_id"], "Model prediction": names[row["predicted_label"]],
+         "Intent in decision": names[row["corrected_label"]] if row["corrected_label"] is not None else "",
          "Review scope": (row["review_scope"] or "Legacy").replace("_", " ").capitalize(),
-         "Reason": row["reason"], "Model": row["model_version"], "Time (UTC)": row["created_at"]}
+         "Reason": row["reason"], "Notes": row["notes"], "Model": row["model_version"], "Time (UTC)": row["created_at"]}
         for row in history
     ])
 
 
-def record_decision(store, event, actor, choices, names, next_event=None, proposal=None):
+def record_decision(store, event, actor, role, choices, names, next_event=None, proposal=None):
     event_id = event["event_id"]
     revision = proposal["id"] if proposal else event["status"]
-    with st.form(f"decision-{event_id}-{revision}"):
-        choice = st.selectbox("Decision", list(choices), format_func=choices.get)
+    key = f"decision-{event_id}-{revision}-{role}"
+    if not actor.strip():
+        st.info("Enter your demo operator name in the sidebar to make a decision.")
+        return
+    if proposal and same_operator(actor, proposal["actor"]):
+        st.info("Ask a different demo operator to decide on this proposal. Enter their name in the sidebar.")
+        return
+    choice = st.radio("Decision (required)", choices, index=None, format_func=DECISION_LABELS.get,
+                      horizontal=True, key=key)
+    if choice is None:
+        return
+    st.caption(DECISION_HELP[choice])
+    with st.form(f"{key}-{choice}"):
         corrected = None
-        if "propose" in choices:
-            corrected = st.selectbox("Corrected intent for a suggestion",
-                                     [i for i in range(77) if i != event["predicted_label"]],
-                                     index=None, format_func=names.__getitem__)
-        reason = st.text_area("Reason for decision")
+        if choice in {"propose", "adjust"}:
+            proposal_label = proposal["corrected_label"] if proposal else None
+            corrected = st.selectbox("Corrected intent (required)",
+                                     intent_options(event["predicted_label"], proposal_label),
+                                     index=None, format_func=names.__getitem__, placeholder="Choose an intent")
+        if choice == "approve":
+            confirmed = st.checkbox(f"{APPROVAL_CONFIRMATION} (required)")
+            reason = APPROVAL_CONFIRMATION if confirmed else None
+        else:
+            reason = st.selectbox("Reason (required)", DECISION_REASONS[choice], index=None,
+                                  placeholder="Choose a reason")
+        notes = st.text_input(f"Notes (optional, up to {NOTES_LIMIT} characters)", max_chars=NOTES_LIMIT)
         save, advance = st.columns(2)
         with save:
-            submitted = st.form_submit_button("Save decision", disabled=not actor.strip())
+            submitted = st.form_submit_button("Save decision")
         with advance:
             saved_and_next = st.form_submit_button("Save and next", type="primary",
-                                                   disabled=not actor.strip() or next_event is None)
+                                                   disabled=next_event is None)
         if submitted or saved_and_next:
             try:
                 # On rerun the form key changes if the displayed proposal was replaced.
-                store.record(event_id, choice, actor, reason, corrected, proposal["id"] if proposal else None)
+                store.record(event_id, choice, actor, reason, corrected, proposal["id"] if proposal else None,
+                             role=role, notes=notes)
             except ValueError as error:
                 st.error(str(error))
             else:
-                st.session_state["decision_saved"] = ACTIONS[choice]
+                st.session_state["decision_saved"] = "Adjustment sent for approval" if choice == "adjust" else ACTIONS[choice]
                 if saved_and_next:
                     st.session_state["active_ticket"] = next_event
                 st.rerun()
@@ -133,47 +169,62 @@ def load_batch(store, batch_id, current_policy, names):
 def ticket_details(store, event, names, role, actor, policy, next_event):
     details, decision = st.columns([3, 2], gap="large")
     event_id = event["event_id"]
-    current = event["status"]
     history = store.decisions(event_id)
+    latest = history[0] if history else None
+    current = latest["action"] if latest else "pending"
+    proposal = next((row for row in history if row["action"] == "propose"), None)
+    pending = proposal if current == "propose" else None
     with details:
         st.subheader("Ticket details")
         st.text(event["text"])
         st.caption(f"{event['message_id']} · batch {event['batch_id']} · {event['model_version']} · {ACTIONS[current]}")
-        reason = event["queue_reason"]
-        if isinstance(reason, str):
-            st.write(f"Queue rank **{int(event['queue_position'])}** · {reason}")
-        elif event["eligible"]:
-            st.caption("Outside the review queue. The ticket fell below the review cutoff.")
-        else:
-            st.caption("Outside the review queue. The classifier routed this ticket to priority.")
+        prediction = names[event["predicted_label"]]
+        st.write(f"**Model prediction** · {prediction} ({event['confidence']:.1%})")
         alternatives = pd.DataFrame({
             "Intent": [names[index] for index in event["top_labels"]],
             "Model score": [f"{value:.1%}" for value in event["top_probabilities"]],
-            "Priority": [int(index) in policy["priority_labels"] for index in event["top_labels"]],
+            "Priority category": ["Priority" if int(index) in policy["priority_labels"] else "Routine"
+                                  for index in event["top_labels"]],
         })
         st.dataframe(alternatives, hide_index=True, width="stretch", height=142)
-        st.caption(f"Probability across all priority intents {event['priority_mass']:.1%}")
+        st.caption("The review policy defines which intent categories count as priority.")
+        queue_reason = event["queue_reason"]
+        if isinstance(queue_reason, str):
+            st.markdown("**Why this ticket was queued**")
+            rank = int(event["queue_position"])
+            if queue_reason == "Exploration draw":
+                st.write(f"Review slot **{rank}**. This ticket came from the random sample of routine tickets.")
+            else:
+                priority_count = len(policy["priority_labels"])
+                st.write(f"**Rank {rank}** among routine tickets. The queue favors smaller gaps between the top two "
+                         f"scores and higher combined scores for priority intents.")
+                st.caption(f"Top two score gap {100 * event['margin']:.2f} percentage points. "
+                           f"Combined score for all {priority_count} priority intents {event['priority_mass']:.1%}.")
+        elif event["eligible"]:
+            st.caption("Review queue status · Below the cutoff for this batch.")
+        else:
+            st.caption("Review queue status · Already routed to a priority category.")
     with decision:
         st.subheader("Routing decision")
-        proposal = history[0] if current == "propose" and history and history[0]["action"] == "propose" else None
+        if pending and role == "Approver":
+            viewed = st.session_state.get("shown_proposal")
+            if viewed and viewed[0] == event_id and viewed[1] != pending["id"]:
+                st.warning("This proposal changed. Review the replacement before deciding.")
+            st.session_state["shown_proposal"] = (event_id, pending["id"])
+        proposal_label = "Revised proposed intent" if proposal and proposal["proposal_id"] is not None else "Reviewer’s proposed intent"
+        proposed_intent = names[proposal["corrected_label"]] if proposal else "None recorded"
+        st.write(f"**{proposal_label}** · {proposed_intent}")
         if proposal:
-            if role == "Approver":
-                viewed = st.session_state.get("shown_proposal")
-                if viewed and viewed[0] == event_id and viewed[1] != proposal["id"]:
-                    st.warning("This proposal changed. Review the replacement before deciding.")
-                st.session_state["shown_proposal"] = (event_id, proposal["id"])
-            st.write(f"Suggested intent **{names[proposal['corrected_label']]}**")
-            st.caption(f"Proposed by {proposal['actor']} · {proposal['reason']}")
-        if role == "Approver" and proposal:
-            record_decision(store, event, actor, {"approve": "Approve", "reject": "Reject"}, names,
-                            next_event, proposal)
-        elif role == "Reviewer" and current in {"pending", "reject", "escalate"}:
-            actions = {"propose": "Suggest corrected intent"}
-            if current != "escalate":
-                actions = {"confirm": "Confirm predicted route", "escalate": "Flag for escalation", **actions}
-            record_decision(store, event, actor, actions, names, next_event)
-        else:
-            st.caption(ACTIONS[current])
+            st.caption(f"{'Proposed' if pending else 'Last proposed'} by {proposal['actor']} · {proposal['reason']}")
+            if proposal["notes"]:
+                st.caption(f"Proposal notes · {proposal['notes']}")
+        approved_intent = "Awaiting approval" if pending else "None recorded"
+        if current == "approve":
+            approved_intent = names[latest["corrected_label"]]
+        st.write(f"**Approved intent** · {approved_intent}")
+        choices = available_actions(role, current)
+        if choices:
+            record_decision(store, event, actor, role, choices, names, next_event, pending)
     if history:
         with st.expander("Ticket decision history", expanded=True):
             st.dataframe(history_table(history, names), hide_index=True, width="stretch")
@@ -219,7 +270,7 @@ def review_page(store, policy, names, actor, role):
         awaiting.metric("Awaiting approval", int(frame["status"].eq("propose").sum()))
         visible = frame if mode == "All tickets" else frame.loc[frame["queue_position"].notna()]
         if mode == "Needs review":
-            visible = visible.loc[visible["status"].isin({"pending", "reject", "escalate"})]
+            visible = visible.loc[visible["status"].map(lambda state: bool(available_actions(role, state)))]
 
     intent, status = st.columns(2)
     with intent:
@@ -270,8 +321,9 @@ def review_page(store, policy, names, actor, role):
                     f"Policy SHA-256 {snapshot['policy_sha256']}")
     else:
         st.caption("Legacy batch. The displayed queue is reconstructed using the current policy.")
-    actionable = {"propose"} if role == "Approver" else {"pending", "reject", "escalate"}
-    remaining = [key for key in ids if key != event_id and records[key]["status"] in actionable]
+    own_proposals = {row["event_id"] for row in pending if same_operator(actor, row["proposal_actor"])}
+    remaining = [key for key in ids if key != event_id and key not in own_proposals
+                 and available_actions(role, records[key]["status"])]
     next_event = next((key for key in ids[ids.index(event_id) + 1:] if key in remaining),
                       remaining[0] if remaining else None)
     ticket_details(store, event, names, role, actor, policies[batch_id], next_event)
@@ -493,8 +545,15 @@ with st.sidebar:
     page = st.radio("Workspace", ["Review queue", "Queue evaluation", "Spark runs", "Corrections and models"],
                     label_visibility="collapsed")
     st.divider()
-    actor = st.text_input("Demo operator", value="Demo reviewer")
     role = st.segmented_control("Role", ["Reviewer", "Approver"], default="Reviewer")
+    operator_key = f"operator-{role}"
+    saved_operator = f"saved-{operator_key}"
+
+    def remember_operator():
+        st.session_state[saved_operator] = st.session_state[operator_key]
+
+    actor = st.text_input("Demo operator (required)", key=operator_key, on_change=remember_operator,
+                          value=st.session_state.get(saved_operator, f"Demo {role.lower()}"))
     st.caption("Use different demo names for review and approval.")
 
 if not (PROJECT / "policy.json").is_file():
