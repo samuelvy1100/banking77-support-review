@@ -33,7 +33,7 @@ Each layout and scale used three trials. Timings cover reading Parquet, applying
 | 10× | 14,930 | 0.242 | 0.242 |
 | 100× | 149,300 | 0.788 | 0.848 |
 
-At 100×, the two-file layout produced 0.82 MB of input and scored about 189,420 rows/s. The sixteen-file layout produced 1.96 MB and scored about 176,047 rows/s. The first timed 1× trial took 1.080 seconds, which shows why repeated measurements matter on short jobs. A retry reused the completed 1× output and verified one prediction per event. These measurements cover local disk and one physical host. The separately configured AWS EMR / S3 run is pending authenticated cluster access.
+At 100×, the two-file layout produced 0.82 MB of input and scored about 189,420 rows/s. The sixteen-file layout produced 1.96 MB and scored about 176,047 rows/s. The first timed 1× trial took 1.080 seconds, which shows why repeated measurements matter on short jobs. A retry reused the completed 1× output and verified one prediction per event. These measurements cover local disk and one physical host. The full expanded dataset was later benchmarked on standalone Spark across EC2 with S3. [Multi-EC2 benchmark](expanded-migration.md#multi-ec2-spark-benchmark)
 
 ## Demo workflow
 

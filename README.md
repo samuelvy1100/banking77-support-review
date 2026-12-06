@@ -5,7 +5,7 @@ Which banking support tickets should a reviewer check first when time is limited
 ## How it works
 
 - **Data.** PolyAI Banking77 has 77 support intents. The expanded course dataset has **1,175,670 messages**, including 13,069 originals and 1,162,601 synthetic variants. Spark writes Parquet message and summary tables. The frozen split keeps detected groups of related requests together. [EDA notebook](notebooks/eda.ipynb) · [Split audit](docs/expanded-split.md)
-- **Model and queue.** Spark trains a TF-IDF and multinomial logistic regression classifier. I compared random selection, uncertainty based on the gap between the top two predictions, and a security-aware score that also considers six priority intents. For the expanded experiment, I trained versions with and without word bigrams and chose the model and ranking rule on validation before testing on held-out messages.
+- **Model and queue.** Spark trains a TF-IDF and multinomial logistic regression classifier. Each review queue draws from tickets predicted as routine. I compared random selection, uncertainty based on the gap between the top two predictions, and a security-aware score that also considers six priority intents. For the expanded experiment, I trained versions with and without word bigrams and chose the model and ranking rule on validation before testing on held-out messages.
 - **Review workflow.** Prefect runs the 20-ticket demo and candidate training. In Streamlit, **Save and next** advances the queue in one click. Approvers see pending corrections across batches and decide on the exact proposal shown. SQLite keeps decision reasons, each new batch's original queue, and the approvals used to train a candidate.
 
 ## Results
@@ -30,7 +30,9 @@ On the **118,313-message expanded holdout**, the selected bigram model and its p
 
 ### Spark benchmark
 
-On one Mac, Spark read, scored, and wrote 1,175,670 rows in a median of **11.31 seconds with two Parquet files** and **5.97 seconds with sixteen**. A retry verified one prediction per event. Live AWS EMR timing is pending authenticated cluster access. [Benchmark](docs/expanded-migration.md#expanded-local-spark-benchmark) · [EMR instructions](docs/expanded-migration.md#reproduce-the-checks)
+Standalone Spark on AWS used one primary EC2 instance and three workers. Each of six trials read, scored, and wrote **1,175,670 rows** through S3. Median times were **54.88 seconds with two Parquet files** and **58.66 seconds with sixteen**. Spark logs show that all three workers processed tasks and wrote output. A retry verified one prediction per event, and all **1,493** replay predictions matched the local baseline. [EC2 benchmark](docs/expanded-migration.md#multi-ec2-spark-benchmark) · [Run records](docs/ec2-benchmark-results.json)
+
+On one Mac, the same scoring workload took a median of **11.31 seconds with two files** and **5.97 seconds with sixteen** using local storage. [Local benchmark](docs/expanded-migration.md#expanded-local-spark-benchmark)
 
 ## Run the demo
 

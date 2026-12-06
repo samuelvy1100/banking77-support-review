@@ -1,0 +1,114 @@
+{
+  "run_date": "2026-12-06",
+  "git_commit": "694e6f21e2e8747460f034e313293ac5900256f2",
+  "environment": {
+    "deployment": "standalone Apache Spark on EC2",
+    "spark_version": "3.5.8",
+    "region": "us-east-1",
+    "availability_zone": "us-east-1d",
+    "instance_type": "t3.large",
+    "primary_nodes": 1,
+    "workers": 3,
+    "executor_cores_per_worker": 2,
+    "executor_heap_gib_per_worker": 3,
+    "storage": "Amazon S3 via Hadoop S3A"
+  },
+  "benchmark": {
+    "application_id": "app-20261206212744-0002",
+    "model_version": "baseline-v1",
+    "input_rows": 1175670,
+    "input_parquet_sha256": "2779468b93134c18461e3b8dbb63fb20da956ce8ac84dabcc1cd2340e7bf929b",
+    "retry_rows": 1175670,
+    "retry_reused": true,
+    "timing_scope": "Parquet read, frozen-model scoring, and prediction write per trial. The preceding model load and following output validation are outside each timer.",
+    "trials": [
+      {
+        "multiple": 1,
+        "layout_files_target": 2,
+        "trial": 1,
+        "rows": 1175670,
+        "files": 2,
+        "input_bytes": 198171860,
+        "seconds": 61.1978,
+        "rows_per_second": 19211.0
+      },
+      {
+        "multiple": 1,
+        "layout_files_target": 16,
+        "trial": 1,
+        "rows": 1175670,
+        "files": 16,
+        "input_bytes": 199245840,
+        "seconds": 59.1498,
+        "rows_per_second": 19876.1
+      },
+      {
+        "multiple": 1,
+        "layout_files_target": 16,
+        "trial": 2,
+        "rows": 1175670,
+        "files": 16,
+        "input_bytes": 199245840,
+        "seconds": 58.663,
+        "rows_per_second": 20041.1
+      },
+      {
+        "multiple": 1,
+        "layout_files_target": 2,
+        "trial": 2,
+        "rows": 1175670,
+        "files": 2,
+        "input_bytes": 198171860,
+        "seconds": 51.3386,
+        "rows_per_second": 22900.3
+      },
+      {
+        "multiple": 1,
+        "layout_files_target": 2,
+        "trial": 3,
+        "rows": 1175670,
+        "files": 2,
+        "input_bytes": 198171860,
+        "seconds": 54.8784,
+        "rows_per_second": 21423.2
+      },
+      {
+        "multiple": 1,
+        "layout_files_target": 16,
+        "trial": 3,
+        "rows": 1175670,
+        "files": 16,
+        "input_bytes": 199245840,
+        "seconds": 54.7976,
+        "rows_per_second": 21454.8
+      }
+    ],
+    "event_log_summary": {
+      "application_completed": true,
+      "workers": {
+        "worker-1": {
+          "successful_tasks": 149,
+          "records_written_across_all_output_tasks": 3673067
+        },
+        "worker-2": {
+          "successful_tasks": 161,
+          "records_written_across_all_output_tasks": 2058697
+        },
+        "worker-3": {
+          "successful_tasks": 135,
+          "records_written_across_all_output_tasks": 3673603
+        }
+      }
+    }
+  },
+  "replay_parity": {
+    "application_id": "app-20261206212613-0001",
+    "rows": 1493,
+    "unique_event_ids": 1493,
+    "matching_predicted_classes": 1493,
+    "model_version": "baseline-v1",
+    "probabilities_per_row": 77,
+    "maximum_probability_difference": 1.1102230246251565e-16,
+    "absolute_probability_tolerance": 1e-10
+  }
+}
