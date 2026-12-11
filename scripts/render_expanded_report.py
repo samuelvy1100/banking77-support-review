@@ -84,6 +84,6 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, default=Path("docs/expanded-spark-report.pdf"))
     args = parser.parse_args()
     info, = args.olap.glob("part-*")
-    docs = Path("docs")
-    render(json.loads(info.read_text()), json.loads((docs / "expanded-split-lock.json").read_text()),
-           json.loads((docs / "expanded-spark-audit.json").read_text()), args.output)
+    results = Path("results")
+    render(json.loads(info.read_text()), json.loads((results / "expanded-split-lock.json").read_text()),
+           json.loads((results / "expanded-spark-audit.json").read_text()), args.output)

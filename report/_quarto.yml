@@ -1,0 +1,56 @@
+project:
+  type: manuscript
+  output-dir: site
+  lib-dir: report/site_libs
+  render:
+    - index.qmd
+
+manuscript:
+  article: index.qmd
+  meca-bundle: false
+  code-links:
+    - text: Quarto source (.qmd)
+      icon: file-earmark-code
+      href: index.qmd
+  resources:
+    - index.qmd
+    - docs/final-project.pdf
+    - docs/expanded-spark-report.pdf
+    - docs/banking77-final-project-proposal.pdf
+
+format:
+  html:
+    toc: true
+    number-sections: true
+    theme: cosmo
+    css: report/abstract.css
+    language:
+      other-links-title: Project materials
+    other-links:
+      - text: Project proposal (PDF)
+        href: docs/banking77-final-project-proposal.pdf
+        icon: file-earmark-pdf
+      - text: Expanded Spark report (PDF)
+        href: docs/expanded-spark-report.pdf
+        icon: file-earmark-pdf
+      - text: Final presentation (PDF)
+        href: docs/final-project.pdf
+        icon: file-earmark-pdf
+    mainfont: Georgia
+    fig-responsive: true
+  pdf:
+    pdf-engine: xelatex
+    documentclass: article
+    papersize: letter
+    geometry:
+      - margin=0.86in
+    fontsize: 11pt
+    fontfamily: tgtermes
+    linestretch: 1.06
+    number-sections: true
+    fig-pos: H
+    tbl-pos: H
+    colorlinks: true
+
+execute:
+  enabled: false

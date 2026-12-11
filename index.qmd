@@ -1,0 +1,93 @@
+---
+title: "Prioritizing Missed Banking Support Tickets with Spark and Streamlit"
+subtitle: "DSAN 6000 Big Data and Cloud Computing"
+author:
+  - name: Samuel Villarreal
+    affiliation: Georgetown University
+bibliography: report/references.bib
+nocite: "[@sparkml; @jacobs2026]"
+reference-section-title: Works Cited
+abstract: |
+  A banking support ticket can describe a compromised card and still be sent to the queue for declined payments. When a support team can review only a portion of its tickets because reviewer time is limited, the order in which those tickets are presented can affect which routing errors the team sees. This project examines whether a queue that accounts for the probability of a priority intent can surface more of these errors than a queue based on model uncertainty alone. A logistic regression model in Apache Spark predicts one of 77 banking intents. A Streamlit dashboard shows the predicted route, alternative intents, and why a ticket was selected. It also gives reviewers a way to propose a change for approval.
+
+  On the official Banking77 test set, the model routed 17 priority tickets to routine support. With 308 review slots, the security-aware queue surfaced an average of 12.07 of those tickets, compared with 5 for uncertainty-only review and 2.07 for random selection. An experiment with the expanded course dataset produced a different result depending on the source of the messages. The candidate model and queue left fewer priority misses across the full holdout, which consisted mostly of synthetic variants. On original messages, the candidate left more misses after review. The dashboard therefore retained the original model.
+
+  The project also examined the computational work required to score a larger batch. A standalone Spark cluster with three Amazon EC2 workers scored about 1.18 million messages per trial using Parquet on Amazon S3. Together, the experiments demonstrate how a text classifier can support a limited review queue, how a proposed correction can be recorded and approved, and how the scoring workload can be distributed across multiple machines. The evaluation measures routing against benchmark intent labels. The operational effects of using the dashboard would need to be measured with support specialists.
+---
+
+## Introduction
+
+The case examined in this project is a banking support request that receives a routine route even though it may require priority attention. For instance, a customer who reports that someone else has their card number could be routed to Declined card payment. A specialist who reads the message may recognize that the request belongs under Compromised card. The question is which tickets the specialist should see first when there is time to review only ten of every hundred.
+
+I define a *priority miss* as a ticket whose reference intent is one of six priority categories and whose predicted intent falls outside those categories. The priority categories include compromised cards, lost or stolen cards and phones, and unrecognized card payments, cash withdrawals, and direct debits. These categories are based on what the customer reports. The project evaluates whether the queue surfaces the associated routing errors.
+
+## Data and Methods
+
+### Data preparation
+
+Banking77 contains 13,083 English banking queries across 77 intent categories [@casanueva2020; @polyai]. The project grouped exact matches after normalization and reviewed closely related wording before splitting the 10,003 development messages into fit (7,008), validation (1,502), and replay (1,493). The 3,080 official test messages were evaluated after the model and queue policy were fixed. The scorer received message text and identifiers. The reference labels were joined afterward to measure performance.
+
+The expanded course release contained 1,175,670 rows, of which 13,069 were original messages and 1,162,601 were synthetic variants. Spark converted the CSV to Parquet and produced tables for individual messages, the intent lookup, and counts by source and intent. A separate split kept related wording and recurring synthetic request templates together. As shown in @tbl-splits, the two experiments used different test populations. In the expanded comparison, 170 test rows were removed for both models because their wording groups had been exposed to the original model during training.
+
+| Experiment | Fit | Validation | Replay | Test used in comparison |
+|:--|--:|--:|--:|--:|
+| Original Banking77 | 7,008 | 1,502 | 1,493 | 3,080 |
+| Expanded course release | 938,662 | 118,525 | — | 118,313 |
+
+: Message counts for the original and expanded experiments. The expanded test contained 118,483 messages before the overlap exclusion. {#tbl-splits}
+
+### Intent classification and review ranking
+
+The original classifier used Spark MLlib to tokenize the ticket text, calculate term frequency–inverse document frequency (TF-IDF) features, and fit a multinomial logistic regression model. TF-IDF gives less weight to terms that occur across many messages. The model used a vocabulary of up to 20,000 terms, a minimum document frequency of two, and a regularization parameter of 0.05. It assigned a probability to each of the 77 intents.
+
+The queue first restricted review to tickets assigned a routine intent. The cap was 10% of the full batch, rounded down to a whole ticket. It then ranked eligible tickets using two measures with equal weight. The first was uncertainty, measured as one minus the gap between the two highest intent probabilities. The second was the sum of the probabilities for all six priority intents. For instance, a ticket can rank highly when the model is nearly as confident in a priority intent as it is in the routine route it selected. Approximately 10% of the available review slots were reserved for random selection among the remaining eligible tickets, with the number rounded to whole slots. The uncertainty-only and random queues used the same eligible tickets and the same cap.
+
+### Dashboard and cloud workflow
+
+The local workflow used Prefect to prepare a replay batch and submit the Spark scoring job. Streamlit then presented the review queue and ticket details, including the predicted route, the three highest-scoring intents, and the reason for selection. The reviewer could confirm the route, escalate the ticket, or propose a correction. A second demo operator could decide on the proposal, and SQLite recorded the decision history. @fig-workflow shows how the local review process relates to the cloud benchmark. The distinction between orchestration and processing follows the course discussion of triggered pipelines.
+
+![Local review and cloud scoring workflows. Both use the saved baseline model.](report/figures/workflow.png){#fig-workflow fig-alt="Two paths share the saved baseline. Locally, Prefect submits 20 synthetic tickets to Spark, and scores feed Streamlit review and SQLite. On AWS, three EC2 workers score S3 Parquet and write predictions back to S3." width=87%}
+
+### Reviewing a flagged ticket
+
+In the 20-ticket replay, the compromised-card request ranked first among routine predictions. As shown in @fig-approval, Declined card payment had the highest score, with Compromised card close behind. The reviewer proposed Compromised card, and a second demo operator accepted it. Retraining with that one approved example produced a candidate that matched the original model on validation.
+
+![Approval screen for the synthetic card-compromise ticket. The proposed correction appears beside the original prediction and competing intents.](report/figures/approval-demo.jpg){#fig-approval fig-alt="Streamlit shows a synthetic card-compromise request classified as Declined card payment. Compromised card is the second-ranked model intent and appears as the correction awaiting approval." width=85%}
+
+## Results
+
+### Which tickets entered review
+
+On the official test set, the classifier achieved **82.3% accuracy** and a macro-F1 of **0.821**. Of the 240 tickets with a priority reference label, 17 received a routine prediction. @fig-queue shows how many of those 17 tickets each policy placed in its 308 review slots. The security-aware queue surfaced roughly 71% of the priority misses, with 12 to 13 caught across 30 seeds. Moreover, the uncertainty-only queue surfaced 189 total intent errors, compared with an average of 169.4 for security-aware review. The policy was more effective at finding the target errors, at the cost of finding fewer errors overall. The same ordering held when 26 test rows with normalized wording overlap were removed.
+
+![Priority misses surfaced on the official test at a common budget of 308 reviews. Security-aware and random results are means across 30 seeded runs.](report/figures/queue-results.png){#fig-queue fig-alt="The security-aware queue surfaced 12.07 of the 17 priority misses on average, compared with 5 for uncertainty-only and 2.07 for random review." width=92%}
+
+### What changed with expanded training data
+
+Validation selected a model that added adjacent word pairs (bigrams) and a queue ranked solely by the combined priority probability, with no random exploration. With 11,831 reviews allowed for each configuration, the candidate left **0.08** priority misses per 1,000 messages across the expanded holdout, down from **10.79**. On the 3,687 original messages, the same measure rose from **2.40 to 2.71**, and macro-F1 declined from **0.824 to 0.722**. The synthetic portion contained 114,626 variants across 28 intents. Its size helps explain why the pooled result favored the candidate despite weaker results on original messages. Based on the original-message comparison, I kept the original model in the dashboard.
+
+### What did EC2 demonstrate?
+
+The original classifier was trained on one Mac using two standalone Spark worker processes. The expanded models were also trained locally. On December 6, 2026, the AWS benchmark used four EC2 instances. One hosted the Spark master and driver, and three ran worker executors. They scored 1,175,670 rows per trial with the saved original model, reading input from S3 and writing predictions back to S3.
+
+| Parquet input layout | Median time (s) | Trial range (s) | Median rows per second |
+|:--|--:|--:|--:|
+| Two files | 54.88 | 51.34–61.20 | 21,423 |
+| Sixteen files | 58.66 | 54.80–59.15 | 20,041 |
+
+: EC2 read, score, and write times across three trials per layout. The timer excluded staging, model loading, and output validation. {#tbl-ec2}
+
+As shown in @tbl-ec2, two files had the lower median, although the trial ranges overlapped. The benchmark record lists 445 successful Spark tasks across the three workers. A retry reused the output and verified one prediction for each event. These measurements show that the scoring workload ran across multiple EC2 workers. A comparison of speed across local and cloud runs would require comparable compute and storage conditions.
+
+## Conclusion and Limitations
+
+At the same review budget, the security-aware queue gave a specialist the opportunity to see more priority misroutes. This was a retrospective test with 17 available misses, meaning the counts matter alongside the percentages. Banking77 describes the intent of a request. A live evaluation with support specialists would be needed to estimate the impact on review time or escalation decisions. Moreover, repeated templates limit what the expanded test can tell us about unfamiliar requests. I would evaluate both the classifier and the review policy on a fresh set of original messages before changing the model used in the dashboard.
+
+## Data and Code Availability
+
+The original Banking77 release is available under CC BY 4.0 [@polyai]. The expanded dataset was provided through DSAN 6000. The implementation and run records are maintained in the project repository. The editable Quarto source is linked from the manuscript page. The figures in this manuscript use aggregate results and a synthetic demo ticket.
+
+## Works Cited {.unnumbered}
+
+::: {#refs}
+:::

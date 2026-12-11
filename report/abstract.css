@@ -1,0 +1,15 @@
+#title-block-header .abstract {
+  background-color: #041e42;
+  color: #fff;
+  border-radius: 0.375rem;
+  padding: clamp(1rem, 3vw, 1.75rem);
+}
+
+#title-block-header .abstract .block-title,
+#title-block-header .abstract p {
+  color: inherit;
+}
+
+#title-block-header .abstract p:last-child {
+  margin-bottom: 0;
+}

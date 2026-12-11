@@ -74,7 +74,7 @@ if __name__ == "__main__":
     parser.add_argument("--messages", required=True)
     parser.add_argument("--manifest", required=True)
     parser.add_argument("--output", help="Fresh path for model inputs and label-free benchmark Parquet.")
-    parser.add_argument("--lock", type=Path, default=Path("docs/expanded-split-lock.json"))
+    parser.add_argument("--lock", type=Path, default=Path("results/expanded-split-lock.json"))
     args = parser.parse_args()
     session = SparkSession.builder.appName("BANKING77 frozen split audit").getOrCreate()
     try:

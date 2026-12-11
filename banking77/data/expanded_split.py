@@ -286,7 +286,7 @@ def main():
     parser.add_argument("--data", type=Path, default=Path("data/banking77"))
     parser.add_argument("--baseline", type=Path, default=Path("artifacts/eda/split_manifest.csv"))
     parser.add_argument("--output", type=Path, default=Path("artifacts/expanded/split-v1"))
-    parser.add_argument("--lock", type=Path, default=Path("docs/expanded-split-lock.json"))
+    parser.add_argument("--lock", type=Path, default=Path("results/expanded-split-lock.json"))
     args = parser.parse_args()
     if args.command == "verify":
         verify(args.output, args.lock)

@@ -1,0 +1,6 @@
+manuscript:
+  code-links:
+    - repo
+    - text: Quarto source (.qmd)
+      icon: file-earmark-code
+      href: index.qmd

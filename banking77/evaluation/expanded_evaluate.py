@@ -206,5 +206,5 @@ if __name__ == "__main__":
     parser.add_argument("--trial", type=Path, required=True)
     parser.add_argument("--prepared", type=Path, required=True)
     parser.add_argument("--baseline", type=Path, required=True)
-    parser.add_argument("--lock", type=Path, default=Path("docs/expanded-split-lock.json"))
+    parser.add_argument("--lock", type=Path, default=Path("results/expanded-split-lock.json"))
     run(parser.parse_args())

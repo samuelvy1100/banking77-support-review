@@ -331,7 +331,7 @@ def review_page(store, policy, names, actor, role):
 
 def evaluation_page():
     st.title("Queue evaluation")
-    expanded = ROOT / "docs/expanded-results.json"
+    expanded = ROOT / "results/expanded-results.json"
     if expanded.is_file() and st.radio("Experiment", ["Original Banking77", "Expanded holdout"],
                                        horizontal=True) == "Expanded holdout":
         report = read_json(expanded)["test"]
@@ -417,7 +417,7 @@ def benchmark_panel():
         ("Spark local, expanded data", "expanded-results.json"),
         ("AWS EC2 standalone / S3", "ec2-benchmark-results.json"),
     ):
-        published = ROOT / "docs" / filename
+        published = ROOT / "results" / filename
         if published.is_file():
             options.setdefault(label, published)
     st.subheader("Parquet layout benchmark")

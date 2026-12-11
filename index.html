@@ -1,0 +1,776 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.8.27">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+<meta name="author" content="Samuel Villarreal">
+
+<title>Prioritizing Missed Banking Support Tickets with Spark and Streamlit</title>
+<style>
+code{white-space: pre-wrap;}
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: min(4vw, 1.5em);}
+div.column{flex: auto; overflow-x: auto;}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+/* CSS for citations */
+div.csl-bib-body { }
+div.csl-entry {
+  clear: both;
+  margin-bottom: 0em;
+}
+.hanging-indent div.csl-entry {
+  margin-left:2em;
+  text-indent:-2em;
+}
+div.csl-left-margin {
+  min-width:2em;
+  float:left;
+}
+div.csl-right-inline {
+  margin-left:2em;
+  padding-left:1em;
+}
+div.csl-indent {
+  margin-left: 2em;
+}</style>
+
+
+<script src="report/site_libs/clipboard/clipboard.min.js"></script>
+<script src="report/site_libs/quarto-html/quarto.js" type="module"></script>
+<script src="report/site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="report/site_libs/quarto-html/axe/axe-check.js" type="module"></script>
+<script src="report/site_libs/quarto-html/popper.min.js"></script>
+<script src="report/site_libs/quarto-html/tippy.umd.min.js"></script>
+<script src="report/site_libs/quarto-html/anchor.min.js"></script>
+<link href="report/site_libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="report/site_libs/quarto-html/quarto-syntax-highlighting-ed96de9b727972fe78a7b5d16c58bf87.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<script src="report/site_libs/bootstrap/bootstrap.min.js"></script>
+<link href="report/site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="report/site_libs/bootstrap/bootstrap-60160833a36cc0247a24cd6f3e46ad83.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<script src="report/site_libs/quarto-contrib/glightbox/glightbox.min.js"></script>
+<link href="report/site_libs/quarto-contrib/glightbox/glightbox.min.css" rel="stylesheet">
+<link href="report/site_libs/quarto-contrib/glightbox/lightbox.css" rel="stylesheet">
+
+
+<link rel="stylesheet" href="report/abstract.css">
+<meta name="citation_title" content="Prioritizing Missed Banking Support Tickets with Spark and Streamlit">
+<meta name="citation_abstract" content="A banking support ticket can describe a compromised card and still be sent to the queue for declined payments. When a support team can review only a portion of its tickets because reviewer time is limited, the order in which those tickets are presented can affect which routing errors the team sees. This project examines whether a queue that accounts for the probability of a priority intent can surface more of these errors than a queue based on model uncertainty alone. A logistic regression model in Apache Spark predicts one of 77 banking intents. A Streamlit dashboard shows the predicted route, alternative intents, and why a ticket was selected. It also gives reviewers a way to propose a change for approval.
+
+On the official Banking77 test set, the model routed 17 priority tickets to routine support. With 308 review slots, the security-aware queue surfaced an average of 12.07 of those tickets, compared with 5 for uncertainty-only review and 2.07 for random selection. An experiment with the expanded course dataset produced a different result depending on the source of the messages. The candidate model and queue left fewer priority misses across the full holdout, which consisted mostly of synthetic variants. On original messages, the candidate left more misses after review. The dashboard therefore retained the original model.
+
+The project also examined the computational work required to score a larger batch. A standalone Spark cluster with three Amazon EC2 workers scored about 1.18 million messages per trial using Parquet on Amazon S3. Together, the experiments demonstrate how a text classifier can support a limited review queue, how a proposed correction can be recorded and approved, and how the scoring workload can be distributed across multiple machines. The evaluation measures routing against benchmark intent labels. The operational effects of using the dashboard would need to be measured with support specialists.
+">
+<meta name="citation_author" content="Samuel Villarreal">
+<meta name="citation_language" content="en">
+<meta name="citation_reference" content="citation_title=Efficient intent detection with dual sentence encoders;,citation_author=Iñigo Casanueva;,citation_author=Tadas Temčinas;,citation_author=Daniela Gerz;,citation_author=Matthew Henderson;,citation_author=Ivan Vulić;,citation_publication_date=2020;,citation_cover_date=2020;,citation_year=2020;,citation_fulltext_html_url=https://aclanthology.org/2020.nlp4convai-1.5/;,citation_doi=10.18653/v1/2020.nlp4convai-1.5;,citation_conference_title=Proceedings of the 2nd workshop on natural language processing for conversational AI;,citation_conference=Association for Computational Linguistics;">
+<meta name="citation_reference" content="citation_title=BANKING77 dataset card;,citation_author=PolyAI;,citation_fulltext_html_url=https://huggingface.co/datasets/PolyAI/banking77;">
+<meta name="citation_reference" content="citation_title=Apache spark 3.5.8 MLlib guide;,citation_author=Apache Software Foundation;,citation_fulltext_html_url=https://spark.apache.org/docs/3.5.8/ml-guide.html;">
+<meta name="citation_reference" content="citation_title=Week 11: ETL pipelines and vector databases;,citation_author=Jeff Jacobs;,citation_publication_date=2026;,citation_cover_date=2026;,citation_year=2026;,citation_fulltext_html_url=https://jjacobs.me/dsan6000/w11/;,citation_publisher=DSAN 6000, Georgetown University;">
+</head>
+
+<body class="quarto-light">
+
+<header id="title-block-header" class="quarto-title-block default toc-left page-columns page-full">
+  <div class="quarto-title-banner page-columns page-full">
+    <div class="quarto-title column-body">
+      <h1 class="title">Prioritizing Missed Banking Support Tickets with Spark and Streamlit</h1>
+            <p class="subtitle lead">DSAN 6000 Big Data and Cloud Computing</p>
+          </div>
+
+    
+    <div class="quarto-title-meta-container">
+      <div class="quarto-title-meta-column-start">
+            <div class="quarto-title-meta-author">
+          <div class="quarto-title-meta-heading">Author</div>
+          <div class="quarto-title-meta-heading">Affiliation</div>
+          
+                <div class="quarto-title-meta-contents">
+            <p class="author">Samuel Villarreal </p>
+          </div>
+                <div class="quarto-title-meta-contents">
+                    <p class="affiliation">
+                        Georgetown University
+                      </p>
+                  </div>
+                    </div>
+        
+        <div class="quarto-title-meta">
+
+                      
+          
+                
+              </div>
+      </div>
+      <div class="quarto-title-meta-column-end quarto-other-formats-target">
+      <div class="quarto-alternate-formats"><div class="quarto-title-meta-heading">Other Formats</div><div class="quarto-title-meta-contents"><p><a href="docs/banking77-report.pdf"><i class="bi bi-file-pdf"></i>PDF</a></p></div></div></div>
+    </div>
+
+    <div>
+      <div class="abstract">
+        <div class="block-title">Abstract</div>
+        <p>A banking support ticket can describe a compromised card and still be sent to the queue for declined payments. When a support team can review only a portion of its tickets because reviewer time is limited, the order in which those tickets are presented can affect which routing errors the team sees. This project examines whether a queue that accounts for the probability of a priority intent can surface more of these errors than a queue based on model uncertainty alone. A logistic regression model in Apache Spark predicts one of 77 banking intents. A Streamlit dashboard shows the predicted route, alternative intents, and why a ticket was selected. It also gives reviewers a way to propose a change for approval.</p>
+        <p>On the official Banking77 test set, the model routed 17 priority tickets to routine support. With 308 review slots, the security-aware queue surfaced an average of 12.07 of those tickets, compared with 5 for uncertainty-only review and 2.07 for random selection. An experiment with the expanded course dataset produced a different result depending on the source of the messages. The candidate model and queue left fewer priority misses across the full holdout, which consisted mostly of synthetic variants. On original messages, the candidate left more misses after review. The dashboard therefore retained the original model.</p>
+        <p>The project also examined the computational work required to score a larger batch. A standalone Spark cluster with three Amazon EC2 workers scored about 1.18 million messages per trial using Parquet on Amazon S3. Together, the experiments demonstrate how a text classifier can support a limited review queue, how a proposed correction can be recorded and approved, and how the scoring workload can be distributed across multiple machines. The evaluation measures routing against benchmark intent labels. The operational effects of using the dashboard would need to be measured with support specialists.</p>
+      </div>
+    </div>
+
+
+    <div class="quarto-other-links-text-target">
+    <div class="quarto-other-links"><div class="quarto-title-meta-heading">Project materials</div><div class="quarto-title-meta-contents"><span style="padding-right: 0.5em;"><a href="docs/banking77-final-project-proposal.pdf"><i class="bi bi-file-earmark-pdf"></i>Project proposal (PDF)</a>,</span><span style="padding-right: 0.5em;"><a href="docs/expanded-spark-report.pdf"><i class="bi bi-file-earmark-pdf"></i>Expanded Spark report (PDF)</a>,</span><span><a href="docs/final-project.pdf"><i class="bi bi-file-earmark-pdf"></i>Final presentation (PDF)</a></span></div></div><div class="quarto-code-links"><div class="quarto-title-meta-heading">Code Links</div><div class="quarto-title-meta-contents"><span style="padding-right: 0.5em;"><a href="index.qmd"><i class="bi bi-file-earmark-code"></i>Quarto source (.qmd)</a>,</span><span><a href="https://github.com/samuelvy1100/banking77-support-review/" target="_blank"><i class="bi bi-github"></i>GitHub Repo</a></span></div></div></div>  </div>
+</header><div id="quarto-content" class="page-columns page-rows-contents page-layout-article toc-left">
+<div id="quarto-sidebar-toc-left" class="sidebar toc-left">
+  <nav id="TOC" role="doc-toc" class="toc-active">
+    <h2 id="toc-title">Table of contents</h2>
+   
+  <ul>
+  <li><a href="#introduction" id="toc-introduction" class="nav-link active" data-scroll-target="#introduction"><span class="header-section-number">1</span> Introduction</a></li>
+  <li><a href="#data-and-methods" id="toc-data-and-methods" class="nav-link" data-scroll-target="#data-and-methods"><span class="header-section-number">2</span> Data and Methods</a>
+  <ul class="collapse">
+  <li><a href="#data-preparation" id="toc-data-preparation" class="nav-link" data-scroll-target="#data-preparation"><span class="header-section-number">2.1</span> Data preparation</a></li>
+  <li><a href="#intent-classification-and-review-ranking" id="toc-intent-classification-and-review-ranking" class="nav-link" data-scroll-target="#intent-classification-and-review-ranking"><span class="header-section-number">2.2</span> Intent classification and review ranking</a></li>
+  <li><a href="#dashboard-and-cloud-workflow" id="toc-dashboard-and-cloud-workflow" class="nav-link" data-scroll-target="#dashboard-and-cloud-workflow"><span class="header-section-number">2.3</span> Dashboard and cloud workflow</a></li>
+  <li><a href="#reviewing-a-flagged-ticket" id="toc-reviewing-a-flagged-ticket" class="nav-link" data-scroll-target="#reviewing-a-flagged-ticket"><span class="header-section-number">2.4</span> Reviewing a flagged ticket</a></li>
+  </ul></li>
+  <li><a href="#results" id="toc-results" class="nav-link" data-scroll-target="#results"><span class="header-section-number">3</span> Results</a>
+  <ul class="collapse">
+  <li><a href="#which-tickets-entered-review" id="toc-which-tickets-entered-review" class="nav-link" data-scroll-target="#which-tickets-entered-review"><span class="header-section-number">3.1</span> Which tickets entered review</a></li>
+  <li><a href="#what-changed-with-expanded-training-data" id="toc-what-changed-with-expanded-training-data" class="nav-link" data-scroll-target="#what-changed-with-expanded-training-data"><span class="header-section-number">3.2</span> What changed with expanded training data</a></li>
+  <li><a href="#what-did-ec2-demonstrate" id="toc-what-did-ec2-demonstrate" class="nav-link" data-scroll-target="#what-did-ec2-demonstrate"><span class="header-section-number">3.3</span> What did EC2 demonstrate?</a></li>
+  </ul></li>
+  <li><a href="#conclusion-and-limitations" id="toc-conclusion-and-limitations" class="nav-link" data-scroll-target="#conclusion-and-limitations"><span class="header-section-number">4</span> Conclusion and Limitations</a></li>
+  <li><a href="#data-and-code-availability" id="toc-data-and-code-availability" class="nav-link" data-scroll-target="#data-and-code-availability"><span class="header-section-number">5</span> Data and Code Availability</a></li>
+  <li><a href="#works-cited" id="toc-works-cited" class="nav-link" data-scroll-target="#works-cited">Works Cited</a></li>
+  </ul>
+</nav>
+</div>
+<div id="quarto-margin-sidebar" class="sidebar margin-sidebar zindex-bottom">
+</div>
+<main class="content quarto-banner-title-block" id="quarto-document-content">
+
+
+
+  
+
+
+<section id="introduction" class="level2" data-number="1">
+<h2 data-number="1" class="anchored" data-anchor-id="introduction"><span class="header-section-number">1</span> Introduction</h2>
+<p>The case examined in this project is a banking support request that receives a routine route even though it may require priority attention. For instance, a customer who reports that someone else has their card number could be routed to Declined card payment. A specialist who reads the message may recognize that the request belongs under Compromised card. The question is which tickets the specialist should see first when there is time to review only ten of every hundred.</p>
+<p>I define a <em>priority miss</em> as a ticket whose reference intent is one of six priority categories and whose predicted intent falls outside those categories. The priority categories include compromised cards, lost or stolen cards and phones, and unrecognized card payments, cash withdrawals, and direct debits. These categories are based on what the customer reports. The project evaluates whether the queue surfaces the associated routing errors.</p>
+</section>
+<section id="data-and-methods" class="level2" data-number="2">
+<h2 data-number="2" class="anchored" data-anchor-id="data-and-methods"><span class="header-section-number">2</span> Data and Methods</h2>
+<section id="data-preparation" class="level3" data-number="2.1">
+<h3 data-number="2.1" class="anchored" data-anchor-id="data-preparation"><span class="header-section-number">2.1</span> Data preparation</h3>
+<p>Banking77 contains 13,083 English banking queries across 77 intent categories <span class="citation" data-cites="casanueva2020 polyai">(<a href="#ref-casanueva2020" role="doc-biblioref">Casanueva et al. 2020</a>; <a href="#ref-polyai" role="doc-biblioref">PolyAI, n.d.</a>)</span>. The project grouped exact matches after normalization and reviewed closely related wording before splitting the 10,003 development messages into fit (7,008), validation (1,502), and replay (1,493). The 3,080 official test messages were evaluated after the model and queue policy were fixed. The scorer received message text and identifiers. The reference labels were joined afterward to measure performance.</p>
+<p>The expanded course release contained 1,175,670 rows, of which 13,069 were original messages and 1,162,601 were synthetic variants. Spark converted the CSV to Parquet and produced tables for individual messages, the intent lookup, and counts by source and intent. A separate split kept related wording and recurring synthetic request templates together. As shown in <a href="#tbl-splits" class="quarto-xref">Table&nbsp;1</a>, the two experiments used different test populations. In the expanded comparison, 170 test rows were removed for both models because their wording groups had been exposed to the original model during training.</p>
+<div id="tbl-splits" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-tbl figure">
+<figcaption class="quarto-float-caption-top quarto-float-caption quarto-float-tbl" id="tbl-splits-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Table&nbsp;1: Message counts for the original and expanded experiments. The expanded test contained 118,483 messages before the overlap exclusion.
+</figcaption>
+<div aria-describedby="tbl-splits-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">Experiment</th>
+<th style="text-align: right;">Fit</th>
+<th style="text-align: right;">Validation</th>
+<th style="text-align: right;">Replay</th>
+<th style="text-align: right;">Test used in comparison</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">Original Banking77</td>
+<td style="text-align: right;">7,008</td>
+<td style="text-align: right;">1,502</td>
+<td style="text-align: right;">1,493</td>
+<td style="text-align: right;">3,080</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">Expanded course release</td>
+<td style="text-align: right;">938,662</td>
+<td style="text-align: right;">118,525</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">118,313</td>
+</tr>
+</tbody>
+</table>
+</div>
+</figure>
+</div>
+</section>
+<section id="intent-classification-and-review-ranking" class="level3" data-number="2.2">
+<h3 data-number="2.2" class="anchored" data-anchor-id="intent-classification-and-review-ranking"><span class="header-section-number">2.2</span> Intent classification and review ranking</h3>
+<p>The original classifier used Spark MLlib to tokenize the ticket text, calculate term frequency–inverse document frequency (TF-IDF) features, and fit a multinomial logistic regression model. TF-IDF gives less weight to terms that occur across many messages. The model used a vocabulary of up to 20,000 terms, a minimum document frequency of two, and a regularization parameter of 0.05. It assigned a probability to each of the 77 intents.</p>
+<p>The queue first restricted review to tickets assigned a routine intent. The cap was 10% of the full batch, rounded down to a whole ticket. It then ranked eligible tickets using two measures with equal weight. The first was uncertainty, measured as one minus the gap between the two highest intent probabilities. The second was the sum of the probabilities for all six priority intents. For instance, a ticket can rank highly when the model is nearly as confident in a priority intent as it is in the routine route it selected. Approximately 10% of the available review slots were reserved for random selection among the remaining eligible tickets, with the number rounded to whole slots. The uncertainty-only and random queues used the same eligible tickets and the same cap.</p>
+</section>
+<section id="dashboard-and-cloud-workflow" class="level3" data-number="2.3">
+<h3 data-number="2.3" class="anchored" data-anchor-id="dashboard-and-cloud-workflow"><span class="header-section-number">2.3</span> Dashboard and cloud workflow</h3>
+<p>The local workflow used Prefect to prepare a replay batch and submit the Spark scoring job. Streamlit then presented the review queue and ticket details, including the predicted route, the three highest-scoring intents, and the reason for selection. The reviewer could confirm the route, escalate the ticket, or propose a correction. A second demo operator could decide on the proposal, and SQLite recorded the decision history. <a href="#fig-workflow" class="quarto-xref">Figure&nbsp;1</a> shows how the local review process relates to the cloud benchmark. The distinction between orchestration and processing follows the course discussion of triggered pipelines.</p>
+<div id="fig-workflow" class="quarto-float quarto-figure quarto-figure-center anchored" alt="Two paths share the saved baseline. Locally, Prefect submits 20 synthetic tickets to Spark, and scores feed Streamlit review and SQLite. On AWS, three EC2 workers score S3 Parquet and write predictions back to S3.">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-workflow-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="report/figures/workflow.png" class="lightbox" data-gallery="quarto-lightbox-gallery-1" title="Figure&nbsp;1: Local review and cloud scoring workflows. Both use the saved baseline model."><img src="report/figures/workflow.png" class="img-fluid figure-img" style="width:87.0%" alt="Two paths share the saved baseline. Locally, Prefect submits 20 synthetic tickets to Spark, and scores feed Streamlit review and SQLite. On AWS, three EC2 workers score S3 Parquet and write predictions back to S3."></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-workflow-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;1: Local review and cloud scoring workflows. Both use the saved baseline model.
+</figcaption>
+</figure>
+</div>
+</section>
+<section id="reviewing-a-flagged-ticket" class="level3" data-number="2.4">
+<h3 data-number="2.4" class="anchored" data-anchor-id="reviewing-a-flagged-ticket"><span class="header-section-number">2.4</span> Reviewing a flagged ticket</h3>
+<p>In the 20-ticket replay, the compromised-card request ranked first among routine predictions. As shown in <a href="#fig-approval" class="quarto-xref">Figure&nbsp;2</a>, Declined card payment had the highest score, with Compromised card close behind. The reviewer proposed Compromised card, and a second demo operator accepted it. Retraining with that one approved example produced a candidate that matched the original model on validation.</p>
+<div id="fig-approval" class="quarto-float quarto-figure quarto-figure-center anchored" alt="Streamlit shows a synthetic card-compromise request classified as Declined card payment. Compromised card is the second-ranked model intent and appears as the correction awaiting approval.">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-approval-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="report/figures/approval-demo.jpg" class="lightbox" data-gallery="quarto-lightbox-gallery-2" title="Figure&nbsp;2: Approval screen for the synthetic card-compromise ticket. The proposed correction appears beside the original prediction and competing intents."><img src="report/figures/approval-demo.jpg" class="img-fluid figure-img" style="width:85.0%" alt="Streamlit shows a synthetic card-compromise request classified as Declined card payment. Compromised card is the second-ranked model intent and appears as the correction awaiting approval."></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-approval-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;2: Approval screen for the synthetic card-compromise ticket. The proposed correction appears beside the original prediction and competing intents.
+</figcaption>
+</figure>
+</div>
+</section>
+</section>
+<section id="results" class="level2" data-number="3">
+<h2 data-number="3" class="anchored" data-anchor-id="results"><span class="header-section-number">3</span> Results</h2>
+<section id="which-tickets-entered-review" class="level3" data-number="3.1">
+<h3 data-number="3.1" class="anchored" data-anchor-id="which-tickets-entered-review"><span class="header-section-number">3.1</span> Which tickets entered review</h3>
+<p>On the official test set, the classifier achieved <strong>82.3% accuracy</strong> and a macro-F1 of <strong>0.821</strong>. Of the 240 tickets with a priority reference label, 17 received a routine prediction. <a href="#fig-queue" class="quarto-xref">Figure&nbsp;3</a> shows how many of those 17 tickets each policy placed in its 308 review slots. The security-aware queue surfaced roughly 71% of the priority misses, with 12 to 13 caught across 30 seeds. Moreover, the uncertainty-only queue surfaced 189 total intent errors, compared with an average of 169.4 for security-aware review. The policy was more effective at finding the target errors, at the cost of finding fewer errors overall. The same ordering held when 26 test rows with normalized wording overlap were removed.</p>
+<div id="fig-queue" class="quarto-float quarto-figure quarto-figure-center anchored" alt="The security-aware queue surfaced 12.07 of the 17 priority misses on average, compared with 5 for uncertainty-only and 2.07 for random review.">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-queue-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<a href="report/figures/queue-results.png" class="lightbox" data-gallery="quarto-lightbox-gallery-3" title="Figure&nbsp;3: Priority misses surfaced on the official test at a common budget of 308 reviews. Security-aware and random results are means across 30 seeded runs."><img src="report/figures/queue-results.png" class="img-fluid figure-img" style="width:92.0%" alt="The security-aware queue surfaced 12.07 of the 17 priority misses on average, compared with 5 for uncertainty-only and 2.07 for random review."></a>
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-queue-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;3: Priority misses surfaced on the official test at a common budget of 308 reviews. Security-aware and random results are means across 30 seeded runs.
+</figcaption>
+</figure>
+</div>
+</section>
+<section id="what-changed-with-expanded-training-data" class="level3" data-number="3.2">
+<h3 data-number="3.2" class="anchored" data-anchor-id="what-changed-with-expanded-training-data"><span class="header-section-number">3.2</span> What changed with expanded training data</h3>
+<p>Validation selected a model that added adjacent word pairs (bigrams) and a queue ranked solely by the combined priority probability, with no random exploration. With 11,831 reviews allowed for each configuration, the candidate left <strong>0.08</strong> priority misses per 1,000 messages across the expanded holdout, down from <strong>10.79</strong>. On the 3,687 original messages, the same measure rose from <strong>2.40 to 2.71</strong>, and macro-F1 declined from <strong>0.824 to 0.722</strong>. The synthetic portion contained 114,626 variants across 28 intents. Its size helps explain why the pooled result favored the candidate despite weaker results on original messages. Based on the original-message comparison, I kept the original model in the dashboard.</p>
+</section>
+<section id="what-did-ec2-demonstrate" class="level3" data-number="3.3">
+<h3 data-number="3.3" class="anchored" data-anchor-id="what-did-ec2-demonstrate"><span class="header-section-number">3.3</span> What did EC2 demonstrate?</h3>
+<p>The original classifier was trained on one Mac using two standalone Spark worker processes. The expanded models were also trained locally. On December 6, 2026, the AWS benchmark used four EC2 instances. One hosted the Spark master and driver, and three ran worker executors. They scored 1,175,670 rows per trial with the saved original model, reading input from S3 and writing predictions back to S3.</p>
+<div id="tbl-ec2" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-tbl figure">
+<figcaption class="quarto-float-caption-top quarto-float-caption quarto-float-tbl" id="tbl-ec2-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Table&nbsp;2: EC2 read, score, and write times across three trials per layout. The timer excluded staging, model loading, and output validation.
+</figcaption>
+<div aria-describedby="tbl-ec2-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">Parquet input layout</th>
+<th style="text-align: right;">Median time (s)</th>
+<th style="text-align: right;">Trial range (s)</th>
+<th style="text-align: right;">Median rows per second</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">Two files</td>
+<td style="text-align: right;">54.88</td>
+<td style="text-align: right;">51.34–61.20</td>
+<td style="text-align: right;">21,423</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">Sixteen files</td>
+<td style="text-align: right;">58.66</td>
+<td style="text-align: right;">54.80–59.15</td>
+<td style="text-align: right;">20,041</td>
+</tr>
+</tbody>
+</table>
+</div>
+</figure>
+</div>
+<p>As shown in <a href="#tbl-ec2" class="quarto-xref">Table&nbsp;2</a>, two files had the lower median, although the trial ranges overlapped. The benchmark record lists 445 successful Spark tasks across the three workers. A retry reused the output and verified one prediction for each event. These measurements show that the scoring workload ran across multiple EC2 workers. A comparison of speed across local and cloud runs would require comparable compute and storage conditions.</p>
+</section>
+</section>
+<section id="conclusion-and-limitations" class="level2" data-number="4">
+<h2 data-number="4" class="anchored" data-anchor-id="conclusion-and-limitations"><span class="header-section-number">4</span> Conclusion and Limitations</h2>
+<p>At the same review budget, the security-aware queue gave a specialist the opportunity to see more priority misroutes. This was a retrospective test with 17 available misses, meaning the counts matter alongside the percentages. Banking77 describes the intent of a request. A live evaluation with support specialists would be needed to estimate the impact on review time or escalation decisions. Moreover, repeated templates limit what the expanded test can tell us about unfamiliar requests. I would evaluate both the classifier and the review policy on a fresh set of original messages before changing the model used in the dashboard.</p>
+</section>
+<section id="data-and-code-availability" class="level2" data-number="5">
+<h2 data-number="5" class="anchored" data-anchor-id="data-and-code-availability"><span class="header-section-number">5</span> Data and Code Availability</h2>
+<p>The original Banking77 release is available under CC BY 4.0 <span class="citation" data-cites="polyai">(<a href="#ref-polyai" role="doc-biblioref">PolyAI, n.d.</a>)</span>. The expanded dataset was provided through DSAN 6000. The implementation and run records are maintained in the project repository. The editable Quarto source is linked from the manuscript page. The figures in this manuscript use aggregate results and a synthetic demo ticket.</p>
+</section>
+<section id="works-cited" class="level2 unnumbered">
+<h2 class="unnumbered anchored" data-anchor-id="works-cited">Works Cited</h2>
+<div id="refs" class="references csl-bib-body hanging-indent" data-entry-spacing="0" role="list">
+<div id="ref-sparkml" class="csl-entry" role="listitem">
+Apache Software Foundation. n.d. <span>“Apache Spark 3.5.8 MLlib Guide.”</span> <a href="https://spark.apache.org/docs/3.5.8/ml-guide.html">https://spark.apache.org/docs/3.5.8/ml-guide.html</a>.
+</div>
+<div id="ref-casanueva2020" class="csl-entry" role="listitem">
+Casanueva, Iñigo, Tadas Temčinas, Daniela Gerz, Matthew Henderson, and Ivan Vulić. 2020. <span>“Efficient Intent Detection with Dual Sentence Encoders.”</span> In <em>Proceedings of the 2nd Workshop on Natural Language Processing for Conversational AI</em>, 38–45. Association for Computational Linguistics. <a href="https://doi.org/10.18653/v1/2020.nlp4convai-1.5">https://doi.org/10.18653/v1/2020.nlp4convai-1.5</a>.
+</div>
+<div id="ref-jacobs2026" class="csl-entry" role="listitem">
+Jacobs, Jeff. 2026. <span>“Week 11: ETL Pipelines and Vector Databases.”</span> DSAN 6000, Georgetown University. <a href="https://jjacobs.me/dsan6000/w11/">https://jjacobs.me/dsan6000/w11/</a>.
+</div>
+<div id="ref-polyai" class="csl-entry" role="listitem">
+PolyAI. n.d. <span>“<span>BANKING77</span> Dataset Card.”</span> <a href="https://huggingface.co/datasets/PolyAI/banking77">https://huggingface.co/datasets/PolyAI/banking77</a>.
+</div>
+</div>
+</section>
+
+</main>
+<!-- /main column -->
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "Copied!");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "Copied!");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp('/' + window.location.host + '/');
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+     var links = window.document.querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+        }
+      }
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          let top = null;
+          let height = null;
+          let parent = null;
+          if (lineIds.length > 0) {
+              //compute the position of the single el (top and bottom and make a div)
+              const el = window.document.getElementById(lineIds[0]);
+              top = el.offsetTop;
+              height = el.offsetHeight;
+              parent = el.parentElement.parentElement;
+            if (lineIds.length > 1) {
+              const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+              const bottom = lastEl.offsetTop + lastEl.offsetHeight;
+              height = bottom - top;
+            }
+            if (top !== null && height !== null && parent !== null) {
+              // cook up a div (if necessary) and position it 
+              let div = window.document.getElementById("code-annotation-line-highlight");
+              if (div === null) {
+                div = window.document.createElement("div");
+                div.setAttribute("id", "code-annotation-line-highlight");
+                div.style.position = 'absolute';
+                parent.appendChild(div);
+              }
+              div.style.top = top - 2 + "px";
+              div.style.height = height + 4 + "px";
+              div.style.left = 0;
+              let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+              if (gutterDiv === null) {
+                gutterDiv = window.document.createElement("div");
+                gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+                gutterDiv.style.position = 'absolute';
+                const codeCell = window.document.getElementById(targetCell);
+                const gutter = codeCell.querySelector('.code-annotation-gutter');
+                gutter.appendChild(gutterDiv);
+              }
+              gutterDiv.style.top = top - 2 + "px";
+              gutterDiv.style.height = height + 4 + "px";
+            }
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+</div> <!-- /content -->
+<script>var lightboxQuarto = GLightbox({"closeEffect":"zoom","descPosition":"bottom","loop":false,"openEffect":"zoom","selector":".lightbox"});
+(function() {
+  let previousOnload = window.onload;
+  window.onload = () => {
+    if (previousOnload) {
+      previousOnload();
+    }
+    lightboxQuarto.on('slide_before_load', (data) => {
+      const { slideIndex, slideNode, slideConfig, player, trigger } = data;
+      const href = trigger.getAttribute('href');
+      if (href !== null) {
+        const imgEl = window.document.querySelector(`a[href="${href}"] img`);
+        if (imgEl !== null) {
+          const srcAttr = imgEl.getAttribute("src");
+          if (srcAttr && srcAttr.startsWith("data:")) {
+            slideConfig.href = srcAttr;
+          }
+        }
+      } 
+    });
+  
+    lightboxQuarto.on('slide_after_load', (data) => {
+      const { slideIndex, slideNode, slideConfig, player, trigger } = data;
+      if (window.Quarto?.typesetMath) {
+        window.Quarto.typesetMath(slideNode);
+      }
+    });
+  
+  };
+  
+})();
+          </script>
+
+
+
+
+</body></html>
