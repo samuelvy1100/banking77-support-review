@@ -82,14 +82,16 @@ def check_runtime(project):
     missing = [name for name in ("prefect", "pyspark") if find_spec(name) is None]
     if missing:
         raise ValueError(
-            f"{', '.join(missing)} missing from {sys.executable}. Install requirements-project.txt "
-            "in that environment and restart Streamlit with python -m streamlit."
+            f"{', '.join(missing)} missing from {sys.executable}. Run "
+            "`python -m pip install -e '.[project]'` in that environment and restart Streamlit."
         )
     try:
         subprocess.run([sys.executable, "-c", "import prefect, pyspark"], env=env,
                        capture_output=True, check=True, timeout=15)
     except (OSError, subprocess.SubprocessError) as error:
-        raise ValueError(f"Prefect or PySpark could not load in {sys.executable}. Check requirements-project.txt.") from error
+        raise ValueError(
+            f"Prefect or PySpark could not load in {sys.executable}. Check the project dependencies."
+        ) from error
     submit = env.get("SPARK_SUBMIT", str(Path(env["PYSPARK_PYTHON"]).with_name("spark-submit")))
     if not shutil.which(submit):
         raise ValueError(f"Spark submit is unavailable at {submit}. Check SPARK_SUBMIT or the Python environment.")

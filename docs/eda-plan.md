@@ -1,6 +1,6 @@
 # BANKING77 exploratory data analysis plan
 
-**Status:** Approved. Training profile and development splits completed on November 21, 2026.
+This plan records the original project scope. The training profile and development splits were completed on November 21, 2026.
 
 ## Research question and scope
 
@@ -27,6 +27,6 @@ Pandas in the `dsan` Conda environment read the training Parquet at Hugging Face
 | 5. Run final evaluation | Freeze model, intent priorities, queue rules, budgets, and metrics before loading the official test split. Run the same evaluation on all official test rows. At that stage, report normalized overlap with development data and repeat the summary on nonoverlapping rows if applicable. | Deliver final intent and queue scores with counts. Treat the test as a single final evaluation rather than using it for another policy iteration. |
 | 6. Benchmark cloud scoring | Replay 1×, 10×, and 100× copies of the incoming pool as separate synthetic workloads. Compare two Spark partition or Parquet file layouts on a fixed AWS configuration using a fixed fitted model. Record input rows and bytes, file count and size, end-to-end time, scoring throughput and repeated-run variation. Retry one batch and check that it produces one output per replay event. | Explain where overhead dominates and how file layout affects throughput. Use a stable source-message ID and a separate replay-event ID. Use unique benchmark examples for model and review metrics, and synthetic repetitions for systems metrics. |
 
-Steps 1 and 2 are complete. See [training EDA results](eda-results.md) for the split audit and rerun instructions. Step 3 starts with the frozen split manifest.
+See the [training EDA results](eda-results.md) for the split audit, the [baseline results](final-results.md) for the final evaluation, and the [expanded experiment](expanded-migration.md) for the later multi-EC2 benchmark.
 
 [PolyAI BANKING77 dataset card](https://huggingface.co/datasets/PolyAI/banking77) · [Casanueva et al. 2020](https://aclanthology.org/2020.nlp4convai-1.5/) · [Apache Spark performance tuning guide](https://spark.apache.org/docs/latest/sql-performance-tuning.html)

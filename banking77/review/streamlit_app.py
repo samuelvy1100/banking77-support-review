@@ -410,20 +410,23 @@ def evaluation_page():
 def benchmark_panel():
     metrics = PROJECT / "metrics"
     options = {label: metrics / folder for label, folder in (
-        ("Spark standalone", "benchmark-standalone"), ("AWS EMR / S3", "benchmark-aws"),
+        ("Spark standalone", "benchmark-standalone"),
         ("Spark local, expanded data", "benchmark-expanded-local"),
-        ("AWS EMR / S3, expanded data", "benchmark-expanded-aws"),
     ) if (metrics / folder).is_dir()}
-    published = ROOT / "docs/expanded-results.json"
-    if published.is_file():
-        options.setdefault("Spark local, expanded data", published)
+    for label, filename in (
+        ("Spark local, expanded data", "expanded-results.json"),
+        ("AWS EC2 standalone / S3", "ec2-benchmark-results.json"),
+    ):
+        published = ROOT / "docs" / filename
+        if published.is_file():
+            options.setdefault(label, published)
     st.subheader("Parquet layout benchmark")
     if not options:
         st.info("Benchmark results will appear here after scoring.")
         return
     label = st.selectbox("Benchmark environment", list(options))
-    if len(options) == 1 and label == "Spark standalone":
-        st.caption("Two workers on one host. AWS EMR / S3 measurements are pending.")
+    if label == "Spark standalone":
+        st.caption("Two workers on one host.")
     path = options[label]
     frame = pd.DataFrame(read_json(path)["benchmark"]["trials"] if path.is_file() else read_spark_json(path))
     if frame.empty:

@@ -1,5 +1,6 @@
 # Local system files
 .DS_Store
+~$*
 
 # Python and notebook caches
 __pycache__/
@@ -17,6 +18,12 @@ __pycache__/
 .env.*
 !.env.example
 .prefect/
+.streamlit/secrets.toml
+.aws/
+*.pem
+*.key
+*.p12
+*.pfx
 
 # Downloaded data and generated pipeline files
 /data/
@@ -28,3 +35,9 @@ __pycache__/
 /spark-warehouse/
 /metastore_db/
 *.parquet
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm

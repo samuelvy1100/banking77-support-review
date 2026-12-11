@@ -17,10 +17,15 @@ Zero duplicate groups cross splits. The six priority intents have 12 to 27 rows 
 
 ## Reproduce
 
-From the project root, use Python 3.11 in `dsan`. If needed, install the pinned packages with `conda run -n dsan python -m pip install -r requirements-eda.txt -e .`.
+Install the pinned EDA dependencies in Python 3.11 and activate the environment. [EDA requirements](../README.md#eda-requirements)
 
 ```sh
-conda run -n dsan python -m banking77.data.eda
+python -m banking77.data.eda
 ```
 
-Open the [EDA notebook](../notebooks/eda.ipynb) in `dsan` for charts and examples. The script verifies the pinned training shard checksum and uses seed 6000. It writes the label-free split manifest, support tables, plots, and run metadata to `artifacts/eda/`. Message IDs use the pinned shard's source row numbers.
+The script verifies the pinned training shard checksum and uses seed 6000. It writes the split manifest, support tables, plots, and run metadata to `artifacts/eda/`. Message IDs use the pinned shard's source row numbers. To execute the [EDA notebook](../notebooks/eda.ipynb), register its kernel and render it to the artifacts directory.
+
+```sh
+python -m ipykernel install --sys-prefix --name banking77 --display-name 'Python (Banking77)'
+python -m nbconvert --to html --execute notebooks/eda.ipynb --output-dir artifacts/eda
+```

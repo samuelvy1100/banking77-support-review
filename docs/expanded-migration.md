@@ -59,7 +59,24 @@ Spark application `app-20261206212744-0002` recorded 445 successful tasks across
 
 ## Reproduce the checks
 
-Follow the [README](../README.md) for setup and the Spark command. To inspect each source and its coverage after the run:
+### Prepare the expanded data
+
+First [complete the baseline through the official test](baseline-reproduction.md#fit-and-evaluate-the-baseline). Obtain the course CSV from the course S3 release or an authorized copy of the same file. The commands use `curl` to download the release and `shasum` to verify it before processing. The expanded script uses four local Spark threads and a 5 GiB driver heap. Allow extra memory for Python and several GB of disk for model and benchmark outputs.
+
+```sh
+mkdir -p data/banking77
+CSV=data/banking77/banking77_expanded.csv
+# Skip the download if you already have the authorized file at $CSV.
+curl --fail --location --retry 2 -o "$CSV" \
+  https://dsan6000-final.s3.amazonaws.com/banking77/banking77_expanded.csv
+SHA=50f59ede7c419ccf81d5782c283b85d3ae3945d76335eb798f0530ff5b5c7732
+printf '%s  %s\n' "$SHA" "$CSV" | shasum -a 256 -c - && \
+  spark-submit --master 'local[2]' --conf spark.sql.shuffle.partitions=8 \
+    banking77/spark/expanded_olap.py --input "$CSV" --output artifacts/expanded/course-v1 && \
+  python -m banking77.data.expanded_split freeze
+```
+
+To inspect source coverage after the ingest, run the following check.
 
 ```sh
 python - <<'PY'
@@ -75,33 +92,58 @@ print(cells.groupby("source").agg(messages=("messages", "sum"), intents=("label"
 PY
 ```
 
-With the baseline built and Java 17 active, run the expanded experiment from the repository root. Use a fresh output directory. The script prepares label-free scoring inputs, freezes the validation choice before test scoring, and writes the full-size local benchmark.
+### Train and evaluate the expanded models
+
+Spark writes 1,175,670 message rows, 77 intent rows, and 539 source-by-intent rows. Python freezes the grouped split in `artifacts/expanded/split-v1/manifest.parquet`. Verify the split against the committed lock, then use a fresh trial path.
 
 ```sh
-scripts/expanded_experiment.sh \
-  artifacts/expanded/course-v1/messages artifacts/expanded/split-v1/manifest.parquet \
-  artifacts/project artifacts/expanded/model-trial-v1
+python -m banking77.data.expanded_split verify && \
+  scripts/expanded_experiment.sh \
+    artifacts/expanded/course-v1/messages artifacts/expanded/split-v1/manifest.parquet \
+    artifacts/project artifacts/expanded/model-trial-v1
 ```
 
-To rerun the EC2 benchmark, stage the prepared `benchmark/` Parquet input and frozen `baseline-v1` model in an authorized S3 bucket. Run from the primary of a standalone Spark 3.5.8 cluster with Java 17, the same Python version on the driver and workers, and the project Python dependencies on the driver. Set `SPARK_MASTER_URL` to the private master URL, `SPARK_DRIVER_IP` to the primary's private IP, and `S3_INPUT` and `S3_MODEL` to the staged `s3a://` paths. Use a fresh `s3a://` prefix for `S3_RUN` and an existing local directory for `SPARK_EVENT_DIR`. The measured run used an IAM instance profile for S3 access.
+The script audits the split in Spark, writes scoring inputs and separate reference labels under `prepared/`, trains both models, and freezes the validation choice in `selection.json` before scoring the holdout. It writes `validation-results.json`, `test-results.json`, and `benchmark-results/` under the trial path.
+
+### Standalone Spark on EC2
+
+This benchmark requires an authorized AWS account, an S3 bucket, and one primary plus three workers that can reach one another over private addresses. Install the Spark 3.5.8 distribution, JDK 17, and matching Python versions on all four hosts. Configure the cluster's security groups for Spark communication between the hosts, including executor connections back to the client-mode driver. Attach IAM instance roles with access to read the staged model and input and write the benchmark outputs. The command below resolves Hadoop's S3A connector from a Maven repository unless the dependencies are already available.
+
+On the primary, set `SPARK_HOME` to the Spark installation and `SPARK_DRIVER_IP` to the primary's private IP. Start the master and use its private URL on the primary and all workers.
 
 ```sh
-spark-submit --master "$SPARK_MASTER_URL" --deploy-mode client \
+export SPARK_MASTER_URL="spark://$SPARK_DRIVER_IP:7077"
+"$SPARK_HOME/sbin/start-master.sh" --host "$SPARK_DRIVER_IP" --port 7077
+```
+
+On each worker, set the same `SPARK_MASTER_URL` and set `SPARK_HOME` to its Spark installation. Confirm all three workers have registered before submitting the benchmark.
+
+```sh
+SPARK_WORKER_CORES=2 SPARK_WORKER_MEMORY=3g "$SPARK_HOME/sbin/start-worker.sh" "$SPARK_MASTER_URL"
+```
+
+From the machine that built the data and model, use the authenticated AWS CLI to stage the inputs. Choose a fresh prefix in your authorized bucket.
+
+```sh
+S3_STAGE=s3://YOUR_AUTHORIZED_BUCKET/banking77/standalone/RUN_ID
+aws s3 cp artifacts/expanded/model-trial-v1/prepared/benchmark/ \
+  "$S3_STAGE/input/" --recursive --exclude "*.crc"
+aws s3 cp artifacts/project/models/baseline-v1/ \
+  "$S3_STAGE/model/" --recursive --exclude "*.crc"
+```
+
+On the primary, use a checkout of this repository. Set `S3_INPUT` and `S3_MODEL` to the staged prefixes with `s3a://` instead of `s3://`, and set `S3_RUN` to a fresh `s3a://` output prefix. Set `SPARK_EVENT_DIR` to an absolute directory on the primary and create it with `mkdir -p "$SPARK_EVENT_DIR"`. Set `S3_ENDPOINT` for the bucket region. The reported run used `s3.us-east-1.amazonaws.com`.
+
+```sh
+"$SPARK_HOME/bin/spark-submit" --master "$SPARK_MASTER_URL" --deploy-mode client \
   --driver-memory 3g --executor-memory 3g --executor-cores 2 --total-executor-cores 6 \
   --packages org.apache.hadoop:hadoop-aws:3.3.4 \
   --conf "spark.driver.host=$SPARK_DRIVER_IP" --conf "spark.driver.bindAddress=$SPARK_DRIVER_IP" \
   --conf spark.sql.shuffle.partitions=16 \
-  --conf spark.hadoop.fs.s3a.endpoint=s3.us-east-1.amazonaws.com \
+  --conf "spark.hadoop.fs.s3a.endpoint=$S3_ENDPOINT" \
   --conf spark.hadoop.fs.s3a.aws.credentials.provider=org.apache.hadoop.fs.s3a.auth.IAMInstanceCredentialsProvider \
   --conf spark.eventLog.enabled=true --conf "spark.eventLog.dir=file://$SPARK_EVENT_DIR" \
   banking77/spark/spark_job.py benchmark --input "$S3_INPUT" --model "$S3_MODEL" \
   --version baseline-v1 --multipliers 1 --expected-input-rows 1175670 --repeats 3 \
   --work "$S3_RUN/work" --output "$S3_RUN/measurements" --run-info "$S3_RUN/run-info"
-```
-
-For the separate EMR workflow, set `BANKING77_S3_BUCKET` to the authorized bucket before submitting to an existing authenticated cluster.
-
-```sh
-BANKING77_EXPANDED_PREPARED=artifacts/expanded/model-trial-v1/prepared \
-  scripts/emr_benchmark.sh j-YOUR_EXISTING_CLUSTER_ID
 ```
